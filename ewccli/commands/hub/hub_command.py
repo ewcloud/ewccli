@@ -442,7 +442,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     item_inputs: Optional[Any] = None,
     image_name: Optional[str] = None,
     flavour_name: Optional[str] = None,
-    external_ip: bool = False,
+    external_ip: Optional[bool] = None,
     networks: Optional[Tuple[str, str]] = None,
     security_groups: Optional[Tuple[str, str]] = None,
     root_volume: int = ewc_hub_config.ROOT_VOLUME_DEFAULT_SIZE,
@@ -737,7 +737,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 )
             )
 
-        # Log when the user overrides the catalogue default flavour
+        # Warn when the user overrides the catalogue default flavour
         item_default_flavour_name = item_info_values.get(
             HubItemCLIKeys.OS_FLAVOR_NAME.value
         )
@@ -746,10 +746,44 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             and item_default_flavour_name
             and flavour_name != item_default_flavour_name
         ):
-            _LOGGER.info(
-                f"Using user-provided flavour '{flavour_name}' instead of the"
-                f" catalogue default flavour '{item_default_flavour_name}'"
-                f" for item '{server_name}'."
+            console.print(
+                Panel(
+                    f"Using custom flavour: '{flavour_name}'\n"
+                    f"instead of the flavour recommended by the {item} item"
+                    f" ('{item_default_flavour_name}').\n"
+                    "Make sure the selected flavour meets the item requirements, otherwise"
+                    " the item might not deploy successfully or work as expected.",
+                    title="Warning",
+                    style="yellow",
+                )
+            )
+
+        # Resolve external IP: an explicit --external-ip / --no-external-ip from
+        # the user always wins over the catalog (ewccli.externalIP); when the user
+        # did not pass the flag (None), fall back to the catalog value.
+        catalog_external_ip = item_info_ewccli.get(HubItemCLIKeys.EXTERNAL_IP.value)
+        effective_external_ip = (
+            external_ip if external_ip is not None else bool(catalog_external_ip)
+        )
+
+        # Warn when the user overrides the catalogue default for external IP
+        if external_ip is not None and external_ip != bool(catalog_external_ip):
+            if catalog_external_ip is None:
+                catalog_ip_desc = "no default (external IP not requested)"
+            elif catalog_external_ip:
+                catalog_ip_desc = "enabled"
+            else:
+                catalog_ip_desc = "disabled (no external IP)"
+            user_ip_desc = "enabled" if external_ip else "disabled (no external IP)"
+            console.print(
+                Panel(
+                    f"You set the external IP to {user_ip_desc}, while the {item} item"
+                    f" recommends {catalog_ip_desc}.\n"
+                    "Make sure this matches the item requirements, otherwise"
+                    " the item might not deploy successfully or work as expected.",
+                    title="Warning",
+                    style="yellow",
+                )
             )
 
         server_inputs = CreateServerInputs.safe_create(
@@ -760,11 +794,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             keypair_name=keypair_name,
             flavour_name=flavour_name
             or item_info_values.get(HubItemCLIKeys.OS_FLAVOR_NAME.value),
-            external_ip=(
-                item_info_ewccli.get(HubItemCLIKeys.EXTERNAL_IP.value)
-                if item_info_ewccli.get(HubItemCLIKeys.EXTERNAL_IP.value) is not None
-                else external_ip
-            ),
+            external_ip=effective_external_ip,
             networks=networks,
             security_groups=effective_security_groups,
             root_volume=root_volume,
@@ -888,7 +918,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             message = "[bold blue]🚀 Deployment Complete[/bold blue]\n"
             message += f"[bold]Item:[/bold] {item}-{version} has been successfully deployed.\n\n"
 
-            if not external_ip:
+            if not effective_external_ip:
                 if not external_ip_machine:
                     initial_message_ip = (
                         "[bold yellow]⚠️ No external IP requested[/bold yellow]\n"

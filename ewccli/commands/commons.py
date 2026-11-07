@@ -211,7 +211,7 @@ def openstack_optional_options(  # noqa: CFQ001
         Only meaningful for ``ewc hub deploy``.
     """
 
-    def decorator(f: Callable[..., Any]) -> Callable[..., Any]:
+    def decorator(f: Callable[..., Any]) -> Callable[..., Any]:  # noqa: CFQ001
         func_: Callable[..., Any] = f
         func_ = click.option(
             "--networks",
@@ -288,14 +288,23 @@ def openstack_optional_options(  # noqa: CFQ001
             type=str,
             help=flavour_help,
         )(func_)
+        external_ip_help = (
+            "Add External IP to the machine. "
+            "Use --no-external-ip to explicitly disable it."
+        )
+        if hub_item:
+            external_ip_help += (
+                " When not specified, the value is taken from the item's "
+                "ewccli.externalIP catalog key (if present); passing either flag "
+                "overrides the catalog value."
+            )
         func_ = click.option(
-            "--external-ip",
+            "--external-ip/--no-external-ip",
             is_flag=True,
-            default=False,
+            default=None,
             envvar="EWC_CLI_EXTERNAL_IP",
             type=bool,
-            show_default=True,
-            help="Add External IP to the machine.",
+            help=external_ip_help,
         )(func_)
         func_ = click.option(
             "--root-volume",
