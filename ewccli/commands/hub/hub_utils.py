@@ -8,7 +8,7 @@
 
 """CLI EWC Hub: EWC Hub interaction utils methods."""
 
-from typing import Optional, List, Tuple, Dict
+from typing import Any, Optional, List, Tuple, Dict
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,6 +17,8 @@ from rich.console import Console
 
 from ewccli.enums import HubItemTechnologyAnnotation
 from ewccli.logger import get_logger
+from ewccli.secrets import is_sensitive_item_input
+from ewccli.secrets import sensitive_input_env_name
 
 _LOGGER = get_logger(__name__)
 
@@ -59,11 +61,60 @@ def verify_item_is_deployable(item_info: Dict[str, str]) -> bool:  # noqa: CCR00
     return True
 
 
-def prepare_missing_inputs_error_message(missing_inputs: List[str]) -> str:
-    """Prepare missing item inputs message."""
+def prepare_missing_inputs_error_message(
+    missing_inputs: List[str],
+    item_info_input_spec: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Prepare missing item inputs message.
+
+    When the catalog input spec is available, inputs flagged as sensitive are
+    reported separately with the exact masked environment variable that must
+    provide them. All other missing inputs keep the simple ``key=value``
+    guidance.
+    """
     missing_count = len(missing_inputs)
     lines = [f"Missing {missing_count} required item input(s):"]
-    lines += [f"- {input_name}" for input_name in missing_inputs]
+
+    missing_names = set(missing_inputs)
+    sensitive_env_names = {
+        str(entry["name"]): sensitive_input_env_name(str(entry["name"]))
+        for entry in item_info_input_spec or []
+        if entry.get("name") in missing_names and is_sensitive_item_input(entry)
+    }
+
+    if not sensitive_env_names:
+        lines += [f"- {input_name}" for input_name in missing_inputs]
+        return "\n".join(lines)
+
+    sensitive_missing = [
+        input_name
+        for input_name in missing_inputs
+        if input_name in sensitive_env_names
+    ]
+    regular_missing = [
+        input_name
+        for input_name in missing_inputs
+        if input_name not in sensitive_env_names
+    ]
+
+    lines += [
+        "",
+        "Sensitive inputs (set these masked variables from a secret manager or "
+        "CI before running; do NOT pass them with --item-inputs or "
+        "EWC_CLI_ITEM_INPUTS):",
+    ]
+    lines += [
+        f"  - {input_name}: export {sensitive_env_names[input_name]}=<secret>"
+        for input_name in sensitive_missing
+    ]
+
+    if regular_missing:
+        lines += [
+            "",
+            "Non-sensitive inputs (provide as key=value with --item-inputs "
+            "or EWC_CLI_ITEM_INPUTS):",
+        ]
+        lines += [f"  - {input_name}" for input_name in regular_missing]
 
     return "\n".join(lines)
 

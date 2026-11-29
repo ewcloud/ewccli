@@ -548,7 +548,9 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         ]
 
     if missing_keys:
-        message = prepare_missing_inputs_error_message(missing_keys)
+        message = prepare_missing_inputs_error_message(
+            missing_keys, item_info_input_spec=item_info_input_spec
+        )
         raise click.UsageError(f"{message}\n\n{_ITEM_INPUT_MESSAGE}")
 
     #####################################################################################

@@ -38,11 +38,41 @@ def test_is_sensitive_item_input(entry, expected):
     assert is_sensitive_item_input(entry) is expected
 
 
+@pytest.mark.parametrize(
+    "entry,expected",
+    [
+        ({"Sensitive": True}, True),
+        ({"SECRET": "true"}, True),
+        ({"NO_LOG": "yes"}, True),
+        ({"sensitive": "on"}, True),
+        ({"sensitive": "false"}, False),
+        ({"sensitive": "0"}, False),
+        ({"sensitive": ""}, False),
+    ],
+)
+def test_is_sensitive_item_input_handles_flag_case_and_quoted_booleans(
+    entry, expected
+):
+    assert is_sensitive_item_input(entry) is expected
+
+
 def test_sensitive_input_env_name_normalizes_name():
     assert (
         sensitive_input_env_name("bucket-logs-secret-key")
         == "EWC_CLI_SECRET_BUCKET_LOGS_SECRET_KEY"
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "   ", "bucket logs", "key.name", "key'quote", 'key"quote', "1password"],
+)
+def test_sensitive_input_env_name_rejects_invalid_names(name):
+    with pytest.raises(SensitiveInputError) as excinfo:
+        sensitive_input_env_name(name)
+
+    assert "environment variable name" in str(excinfo.value)
+    assert "Rename the input in the catalog" in str(excinfo.value)
 
 
 def test_resolve_sensitive_inputs_reads_masked_environment(monkeypatch):
@@ -97,6 +127,44 @@ def test_resolve_sensitive_inputs_reports_missing_even_with_default():
     }
 
 
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_blank_secret_env_value_is_missing(monkeypatch, blank):
+    monkeypatch.setenv("EWC_CLI_SECRET_TOKEN", blank)
+    spec = [{"name": "token", "type": "str", "sensitive": True}]
+
+    resolved, declared = resolve_sensitive_item_inputs({}, spec)
+
+    assert resolved == {}
+    assert declared == {"token": "EWC_CLI_SECRET_TOKEN"}
+
+
+@pytest.mark.parametrize(
+    "first,second", [("bucket-logs-token", "bucket_logs_token"), ("token", "TOKEN")]
+)
+def test_resolve_rejects_env_name_collisions(first, second):
+    spec = [
+        {"name": first, "type": "str", "sensitive": True},
+        {"name": second, "type": "str", "sensitive": True},
+    ]
+
+    with pytest.raises(SensitiveInputError) as excinfo:
+        resolve_sensitive_item_inputs({}, spec, environ={})
+
+    message = str(excinfo.value)
+    assert first in message and second in message
+    assert "both map to" in message
+    assert sensitive_input_env_name(first) in message
+
+
+def test_resolve_rejects_sensitive_input_without_name():
+    spec = [{"type": "str", "sensitive": True}]
+
+    with pytest.raises(SensitiveInputError) as excinfo:
+        resolve_sensitive_item_inputs({}, spec, environ={})
+
+    assert "'name'" in str(excinfo.value)
+
+
 def test_build_safe_extra_vars_uses_env_lookup_for_secrets():
     inputs = {
         "tenancy_name": "my-tenancy",
@@ -111,6 +179,15 @@ def test_build_safe_extra_vars_uses_env_lookup_for_secrets():
     assert "super-secret-value" not in extra_vars
     assert "{{ lookup('env', 'EWC_CLI_SECRET_BUCKET_LOGS_SECRET_KEY') }}" in extra_vars
     assert '"tenancy_name": "my-tenancy"' in extra_vars
+
+
+def test_build_safe_extra_vars_rejects_invalid_env_name():
+    with pytest.raises(SensitiveInputError) as excinfo:
+        build_safe_extra_vars(
+            {"token": "unused"}, {"token": "EWC_CLI_SECRET_TOKEN'; BAD"}
+        )
+
+    assert "Invalid secret environment variable name" in str(excinfo.value)
 
 
 def test_secret_values_from_environ_only_returns_declared_secrets(monkeypatch):
@@ -130,8 +207,22 @@ def test_infer_secret_env_names_from_environment(monkeypatch):
     }
 
 
+def test_blank_secret_values_are_not_inferred_or_masked(monkeypatch):
+    monkeypatch.setenv("EWC_CLI_SECRET_TOKEN", "   ")
+
+    assert infer_secret_env_names({"token": "unused"}) == {}
+    assert secret_values_from_environ({"token": "EWC_CLI_SECRET_TOKEN"}) == []
+
+
 def test_mask_secrets_replaces_secret_values():
     assert mask_secrets("password=abc123🧪", ["abc123"]) == "password=********🧪"
+
+
+def test_mask_secrets_replaces_longest_secret_first():
+    masked = mask_secrets("abc and abcdef and abc", ["abc", "abcdef"])
+
+    assert masked == "******** and ******** and ********"
+    assert "def" not in masked
 
 
 def test_run_ansible_item_never_puts_secret_in_extra_vars(monkeypatch, tmp_path):
