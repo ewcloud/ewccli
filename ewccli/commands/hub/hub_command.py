@@ -549,7 +549,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
 
     is_source = classify_source(source=source)
 
-    _LOGGER.info(f"📦 Classified source '{source}' as: [blue]{is_source}[/blue]")
+    _LOGGER.info("📦 Classified source '%s' as: %s", source, is_source)
 
     working_directory_path = None
 
