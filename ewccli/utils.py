@@ -12,7 +12,7 @@ import subprocess
 import secrets
 import string
 from datetime import datetime, timezone
-from typing import Optional, Tuple, List
+from typing import Optional, Tuple, Sequence
 
 import requests
 
@@ -30,22 +30,48 @@ def generate_random_id(length: int = 10) -> str:
     return f"{date_part}-{random_part}"
 
 
+def _as_argv(command: Sequence[str]) -> list[str]:
+    """Validate an argument list before it reaches subprocess.run.
+
+    Raises:
+        TypeError: if ``command`` is a plain string/bytes or a non-string
+            element slipped in (the shape of a shell-style command).
+        ValueError: if the list is empty.
+    """
+    if isinstance(command, (str, bytes)):
+        raise TypeError(
+            "command must be a sequence of arguments, not a single command string"
+        )
+
+    argv = list(command)
+    if not argv:
+        raise ValueError("command must contain at least one argument")
+    if not all(isinstance(arg, str) for arg in argv):
+        raise TypeError("all command arguments must be strings")
+    return argv
+
+
 def run_command_from_host(
     description: str,
-    command: List[str],
+    command: Sequence[str],
     timeout: Optional[int] = None,
     cwd: Optional[str] = None,
     env: Optional[dict[str, str]] = None,
     dry_run: bool = False,
 ) -> Tuple[int, str]:
-    """Run a command from an argument list, without a shell.
+    """Run an argv list with subprocess, without invoking a shell.
+
+    ``command`` must be a sequence of arguments, e.g. ``["git", "clone", url]``.
+    Catalogue- or user-provided values are passed as individual arguments, so
+    shell metacharacters in them can never be interpreted by a shell. A single
+    string is rejected to prevent accidental shell-style commands.
 
     :returns: Tuple of (return code, message). A missing executable yields
         exit code 127.
     """
-    _LOGGER.debug(
-        '"%s" -> exec command "%s" with timeout %s', description, command, timeout
-    )
+    argv = _as_argv(command)
+
+    _LOGGER.debug('"%s" -> exec argv %s with timeout %s', description, argv, timeout)
 
     if dry_run:
         return 0, "Dry run. No actions."
@@ -54,10 +80,10 @@ def run_command_from_host(
     message = ""
     try:
         result = subprocess.run(
-            command,
+            argv,
             capture_output=True,
             text=True,  # The output is decoded to a string
-            shell=False,
+            shell=False,  # argv is executed directly; no shell interpolation
             check=True,  # raise CalledProcessError if non-zero exit code
             cwd=cwd,
             env=env,
