@@ -271,12 +271,68 @@ def test_empty_string_after_literal_eval(item_schema, valid_inputs):
 # ------------------------------------------------------------
 
 
-def test_prepare_missing_inputs_error_message():
+def test_prepare_missing_inputs_error_message_legacy_format():
     missing = ["ipa_domain", "ipa_admin_password"]
     msg = prepare_missing_inputs_error_message(missing)
     assert (
         msg == "Missing 2 required item input(s):\n- ipa_domain\n- ipa_admin_password"
     )
+
+
+def test_missing_sensitive_inputs_show_exact_secret_variables():
+    """Sensitive inputs must name the exact variables to export."""
+    spec = [
+        {"name": "htcondor_password", "type": "str", "sensitive": True},
+        {"name": "headscale_preauthkey", "type": "str", "secret": True},
+        {"name": "ipa_domain", "type": "str"},
+    ]
+
+    message = prepare_missing_inputs_error_message(
+        ["htcondor_password", "headscale_preauthkey"], spec
+    )
+
+    assert "Missing 2 required item input(s):" in message
+    assert "Sensitive inputs" in message
+    assert "do NOT pass them with --item-inputs" in message
+    assert (
+        "- htcondor_password: export EWC_CLI_SECRET_HTCONDOR_PASSWORD=<secret>"
+        in message
+    )
+    assert (
+        "- headscale_preauthkey: export EWC_CLI_SECRET_HEADSCALE_PREAUTHKEY=<secret>"
+        in message
+    )
+    assert "Non-sensitive inputs" not in message
+
+
+def test_missing_inputs_are_grouped_by_sensitivity():
+    """Mixed missing inputs are split into secret and regular guidance."""
+    spec = [
+        {"name": "ipa_domain", "type": "str"},
+        {"name": "bucket-logs-token", "type": "str", "no_log": True},
+    ]
+
+    message = prepare_missing_inputs_error_message(
+        ["ipa_domain", "bucket-logs-token"], spec
+    )
+
+    assert "Sensitive inputs" in message
+    assert (
+        "- bucket-logs-token: export EWC_CLI_SECRET_BUCKET_LOGS_TOKEN=<secret>"
+        in message
+    )
+    assert "Non-sensitive inputs" in message
+    assert "- ipa_domain" in message
+    # The secret is only listed in the sensitive section, never as a key=value
+    # input to pass on the command line.
+    assert "- bucket-logs-token\n" not in message
+
+
+def test_missing_sensitive_input_without_spec_keeps_legacy_format():
+    """Without catalog metadata there is no sensitivity to report."""
+    message = prepare_missing_inputs_error_message(["htcondor_password"])
+
+    assert message == "Missing 1 required item input(s):\n- htcondor_password"
 
 
 # ------------------------------------------------------------
