@@ -8,12 +8,14 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import re
 import shutil
 import socket
 import sys
 import time
 from pathlib import Path
 from typing import Tuple, Optional, Dict
+from urllib.parse import urlparse
 
 import requests
 from openstack import connection
@@ -29,6 +31,60 @@ from ewccli.secrets import infer_secret_env_names
 _LOGGER = get_logger(__name__)
 
 ansible_backend = AnsibleBackend()
+
+# Catalogue-controlled values are validated before they reach a git command.
+# The source allowlist deliberately excludes shell metacharacters (quotes,
+# '$', ';', '|', backticks, whitespace, ...). Values are then passed as argv,
+# so even an unexpected value can never be interpreted as a shell fragment.
+_SAFE_SOURCE_CHARS = re.compile(r"^[A-Za-z0-9._~/:+@%?=,-]+$")
+_SCP_LIKE_SOURCE = re.compile(r"^[A-Za-z0-9._~%-]+@[A-Za-z0-9._~%-]+:[A-Za-z0-9._~/-]+$")
+_ALLOWED_GIT_SCHEMES = frozenset({"http", "https", "ssh", "git", "file"})
+_GIT_REF_CHARS = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def validate_git_source(source: str) -> str:
+    """Validate a git remote from the catalogue and return it unchanged.
+
+    Raises:
+        ValueError: if the value is not a supported git URL shape.
+    """
+    if not source or not isinstance(source, str):
+        raise ValueError("git source must be a non-empty string")
+    if source.startswith("-"):
+        raise ValueError("git source must not start with '-'")
+    if not _SAFE_SOURCE_CHARS.fullmatch(source):
+        raise ValueError("git source contains unsupported characters")
+    parsed = urlparse(source)
+    if parsed.scheme:
+        if parsed.scheme not in _ALLOWED_GIT_SCHEMES:
+            raise ValueError("unsupported git URL scheme")
+        if parsed.scheme == "file":
+            if not parsed.path:
+                raise ValueError("git file URL must include a path")
+        elif not parsed.netloc:
+            raise ValueError("git URL must include a host")
+    elif not _SCP_LIKE_SOURCE.fullmatch(source):
+        raise ValueError("git source must be a URL or a user@host:path remote")
+    return source
+
+
+def validate_git_ref(ref: str) -> str:
+    """Validate a git ref (tag, branch or commit) from the catalogue.
+
+    Raises:
+        ValueError: if the value could be mistaken for a git option or is not
+            a plain ref name.
+    """
+    if not ref or not isinstance(ref, str):
+        raise ValueError("git ref must be a non-empty string")
+    if ref.startswith("-"):
+        raise ValueError("git ref must not start with '-'")
+    if not _GIT_REF_CHARS.fullmatch(ref):
+        raise ValueError("git ref contains unsupported characters")
+    if ref.startswith("/") or ref.endswith("/") or ".." in ref:
+        raise ValueError("git ref must be a tag, branch or commit name")
+    return ref
+
 
 HUB_ENV_VARIABLES_MAP: Dict[str, Dict[str, str]] = {
     "os_network_name": {Federee.ECMWF.value: "", Federee.EUMETSAT.value: "private"},
@@ -177,12 +233,26 @@ def _clone_repository(
     _LOGGER.info(
         f"⬇️ Starting to clone the repository '{repo_name}' into {command_path}..."
     )
-    git_command = [
-        f"""[ -d "$(basename '{source}' .git)/.git" ] || git clone '{source}' """
-    ]
+
+    # The previous shell snippet used `basename "$source" .git` to skip an
+    # existing clone. Do that check in Python so no catalogue value is ever
+    # embedded in a shell string.
+    source_name = source.rstrip("/").rsplit("/", 1)[-1]
+    if source_name.endswith(".git"):
+        source_name = source_name[: -len(".git")]
+    if source_name and (Path(command_path) / source_name / ".git").is_dir():
+        _LOGGER.info(
+            "📁 Main Repository %s already exists at %s. Skipping git clone.",
+            repo_name,
+            command_path,
+        )
+        return 0, ""
+
+    # '--' makes the remote an explicit positional argument, and the source
+    # was validated by git_clone_item before it got here.
     return run_command_from_host(
         description="git clone repository",
-        command=git_command,
+        command=["git", "clone", "--", source],
         cwd=command_path,
         dry_run=dry_run,
     )
@@ -201,10 +271,30 @@ def _checkout_ref(
     """
     _LOGGER.info(f"🔒 Checking out ref '{ref}' for repository '{repo_name}'...")
 
-    checkout_command = [
-        f"git -C '{repo_path}' fetch --tags --force origin && "
-        f"git -C '{repo_path}' checkout --force '{ref}'"
+    # Two argv calls replace the previous `fetch ... && checkout ...` shell
+    # string. No catalogue value is interpreted by a shell.
+    fetch_command = [
+        "git",
+        "-C",
+        str(repo_path),
+        "fetch",
+        "--tags",
+        "--force",
+        "origin",
     ]
+    return_code, message = run_command_from_host(
+        description=f"git fetch tags for {repo_name}",
+        command=fetch_command,
+        cwd=command_path,
+        dry_run=dry_run,
+    )
+    if return_code != 0:
+        return (
+            return_code,
+            f"Could not fetch refs for item repository '{repo_name}'.\n{message}",
+        )
+
+    checkout_command = ["git", "-C", str(repo_path), "checkout", "--force", ref]
     return_code, message = run_command_from_host(
         description=f"git checkout ref {ref}",
         command=checkout_command,
@@ -249,6 +339,15 @@ def git_clone_item(
     ########################################################################
     if dry_run:
         return 0, "Dry run: skipping git clone..."
+
+    # Reject unsafe catalogue values before any command or network request.
+    # Error messages are static so untrusted values are never echoed back.
+    try:
+        validate_git_source(source)
+        if ref is not None:
+            validate_git_ref(ref)
+    except ValueError as exc:
+        return 1, f"Invalid catalogue source or version: {exc}"
 
     _LOGGER.info("Git clone item...")
     ########################################################################

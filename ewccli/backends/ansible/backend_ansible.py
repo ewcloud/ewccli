@@ -170,11 +170,22 @@ class AnsibleBackend:
         self, requirements_path: str, dry_run: bool = False
     ) -> Tuple[int, str]:
         """Install Ansible roles."""
-        command = f"ansible-galaxy role install -r {requirements_path} --force"
-        _LOGGER.info(f"Installing ansible roles from requirements: \n{command}\n")
+        # Pass argv directly: a requirements path containing spaces or shell
+        # metacharacters must stay a single literal argument.
+        command = [
+            "ansible-galaxy",
+            "role",
+            "install",
+            "-r",
+            requirements_path,
+            "--force",
+        ]
+        _LOGGER.info(
+            "Installing ansible roles from requirements:\n%s\n", shlex.join(command)
+        )
         return_code, message = run_command_from_host(
             description="Install ansible roles",
-            command=[command],
+            command=command,
             timeout=None,
             # cwd=requirements_path,
             dry_run=dry_run,
