@@ -36,6 +36,23 @@ class UTCFormatter(logging.Formatter):
         return s
 
 
+def create_rich_handler() -> RichHandler:
+    """Build the shared RichHandler.
+
+    Markup is disabled because log messages regularly embed values coming from
+    catalogs, CLI arguments and exceptions. Allowing Rich markup there would
+    let an untrusted string spoof, hide or restyle log output (SEC-07).
+    """
+    return RichHandler(
+        show_time=True,
+        show_level=True,
+        show_path=False,
+        rich_tracebacks=True,
+        markup=False,
+        console=console,
+    )
+
+
 def get_logger(name: Optional[str] = None) -> Logger:
     """Create logger"""
     logger = logging.getLogger(name)
@@ -51,14 +68,7 @@ def get_logger(name: Optional[str] = None) -> Logger:
 
         logger.setLevel(level)
 
-        handler = RichHandler(
-            show_time=True,
-            show_level=True,
-            show_path=False,
-            rich_tracebacks=True,
-            markup=True,  # Enables rich markup like [bold red] etc.
-            console=console,
-        )
+        handler = create_rich_handler()
         # formatter = UTCFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
         # handler.setFormatter(formatter)
 
