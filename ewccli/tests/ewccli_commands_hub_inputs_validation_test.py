@@ -176,6 +176,50 @@ def test_parsing_of_literal_eval_strings_fails_for_list():
 
 
 # ------------------------------------------------------------
+# Safe catalog type declarations (SEC-01)
+# ------------------------------------------------------------
+
+
+def test_unsupported_type_expression_returns_clear_error():
+    """A catalog type outside the allowlist is reported instead of evaluated."""
+    schema = [{"name": "payload", "type": "__import__('os').system('true')"}]
+
+    result = validate_item_input_types({"payload": "value"}, schema)
+
+    assert result.startswith("Invalid catalog input type definitions:")
+    assert "payload" in result
+    assert "unsupported type declaration" in result
+
+
+def test_code_execution_payload_in_catalog_type_does_not_run(tmp_path):
+    """Regression: eval() would create this file; the allowlist must not."""
+    sentinel = tmp_path / "pwned"
+    expression = (
+        f"__import__('pathlib').Path({str(sentinel)!r}).write_text('pwned')"
+    )
+    schema = [{"name": "payload", "type": expression}]
+
+    result = validate_item_input_types({"payload": "value"}, schema)
+
+    assert not sentinel.exists()
+    assert "payload" in result
+    assert "unsupported" in result or "only allowlisted" in result
+
+
+def test_supported_typing_expressions_still_validate_values():
+    """Common typing syntax continues to be enforced by Pydantic."""
+    schema = [
+        {"name": "count", "type": "Optional[int]"},
+        {"name": "tags", "type": "List[str]"},
+    ]
+
+    assert validate_item_input_types({"count": 3, "tags": ["a"]}, schema) == ""
+    assert "count" in validate_item_input_types(
+        {"count": "not-an-int", "tags": ["a"]}, schema
+    )
+
+
+# ------------------------------------------------------------
 # Required inputs tests
 # ------------------------------------------------------------
 
