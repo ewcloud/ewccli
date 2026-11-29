@@ -49,6 +49,9 @@ from ewccli.enums import HubItemCLIKeys
 from ewccli.enums import HubItemOherAnnotation
 from ewccli.logger import get_logger
 from ewccli.profile import ProfileStore
+from ewccli.secrets import SensitiveInputError
+from ewccli.secrets import is_sensitive_item_input
+from ewccli.secrets import resolve_sensitive_item_inputs
 
 _LOGGER = get_logger(__name__)
 
@@ -333,7 +336,11 @@ _ITEM_INPUT_MESSAGE = (
     "Note:\n"
     "  When passing lists or dictionaries, the syntax used to parse inputs is same as yaml.\n\n"
     "Via environment variable (comma-separated):\n"
-    "  EWC_CLI_ITEM_INPUTS=\"key1=value1,retries=3,names=['a', 'b']\"\n"
+    "  EWC_CLI_ITEM_INPUTS=\"key1=value1,retries=3,names=['a', 'b']\"\n\n"
+    "Security:\n"
+    "  Inputs declared `sensitive: true` in the catalog cannot be passed here.\n"
+    "  Inject them from a secret manager / masked CI variable instead:\n"
+    "  EWC_CLI_SECRET_<INPUT_NAME> (upper-case, dashes replaced by underscores).\n"
 )
 
 
@@ -513,6 +520,17 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     if item_inputs is None:
         item_inputs = {}
 
+    # Sensitive inputs are resolved from secret-manager / masked CI variables,
+    # never from --item-inputs or EWC_CLI_ITEM_INPUTS: those channels leak into
+    # shell history, process listings and CI logs.
+    try:
+        item_inputs, secret_env_names = resolve_sensitive_item_inputs(
+            item_inputs=item_inputs,
+            item_info_input_spec=item_info_input_spec,
+        )
+    except SensitiveInputError as exc:
+        raise click.UsageError(str(exc)) from exc
+
     ###################################
     # Check missing required parameters
     ###################################
@@ -520,6 +538,14 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     missing_keys = check_missing_required_inputs(
         parsed_inputs=item_inputs, required_item_inputs=required_item_inputs
     )
+
+    # A catalog default must not silently replace a secret, and sensitive
+    # inputs with a default are still required from the environment.
+    missing_sensitive = [name for name in secret_env_names if name not in item_inputs]
+    if missing_sensitive:
+        missing_keys = list(missing_keys or []) + [
+            name for name in missing_sensitive if name not in (missing_keys or [])
+        ]
 
     if missing_keys:
         message = prepare_missing_inputs_error_message(missing_keys)
@@ -682,6 +708,16 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         # Prepare default parameters
         for d_item in default_item_inputs:
             default_item_input_name = d_item.get("name")
+
+            # Secrets never come from catalog defaults; they must be injected
+            # through EWC_CLI_SECRET_<INPUT_NAME>.
+            if is_sensitive_item_input(d_item):
+                continue
+
+            # A default without a name cannot be applied to any input; it is
+            # reported by the input validation below (missing/unnamed input).
+            if default_item_input_name is None:
+                continue
 
             # If default value is not provided by the user.
             if default_item_input_name not in item_inputs:
@@ -895,6 +931,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         ansible_status_code, ansible_message = run_ansible_playbook_item(
             item=item,
             item_inputs=item_inputs,
+            secret_env_names=secret_env_names,
             server_name=server_name,
             username=username,
             main_file_path=main_file_path,
