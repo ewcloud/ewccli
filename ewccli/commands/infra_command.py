@@ -160,7 +160,7 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
     region: Optional[str] = None,
     image_name: Optional[str] = None,
     flavour_name: Optional[str] = None,
-    external_ip: bool = False,
+    external_ip: Optional[bool] = None,
     networks: Optional[Tuple[str, str]] = None,
     security_groups: Optional[Tuple[str, str]] = None,
     root_volume: int = ewc_hub_config.ROOT_VOLUME_DEFAULT_SIZE,
@@ -173,8 +173,11 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
         ssh_private_key_path=ctx.cli_profile.ssh_private_key_path,
     )
 
+    # No hub catalog here: an unspecified flag (None) means False.
     net = ServerNetworkConfig(
-        external_ip=external_ip, networks=networks, security_groups=security_groups
+        external_ip=bool(external_ip),
+        networks=networks,
+        security_groups=security_groups,
     )
 
     opts = ServerCreateOptions(
@@ -256,7 +259,7 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
     server_inputs = CreateServerInputs.safe_create(
         server_name=server_name,
         keypair_name=keypair_name,
-        external_ip=external_ip,
+        external_ip=bool(external_ip),
         is_gpu=False,
         image_name=image_name,
         flavour_name=flavour_name,
