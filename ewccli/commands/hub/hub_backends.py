@@ -22,6 +22,9 @@ from openstack import connection
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
+from ewccli.commands.hub.path_security import confined_path
+from ewccli.commands.hub.path_security import UnsafePathComponentError
+from ewccli.commands.hub.path_security import validate_path_component
 from ewccli.enums import Federee
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.logger import get_logger
@@ -349,6 +352,15 @@ def git_clone_item(
     except ValueError as exc:
         return 1, f"Invalid catalogue source or version: {exc}"
 
+    # The repository name becomes a directory below command_path; validate it
+    # independently of the URL and verify the final path stays inside it.
+    try:
+        repo_path = confined_path(
+            command_path, validate_path_component(repo_name, "repository name")
+        )
+    except UnsafePathComponentError as exc:
+        return 1, f"Invalid catalogue repository name: {exc}"
+
     _LOGGER.info("Git clone item...")
     ########################################################################
     # Git clone item to the correct path
@@ -359,8 +371,6 @@ def git_clone_item(
 
     # Create the directory if it doesn't exist
     dir_path.mkdir(parents=True, exist_ok=True)
-
-    repo_path = Path(f"{command_path}/{repo_name}")
 
     if force and repo_path.exists():
         # Delete the folder and all its contents
@@ -526,9 +536,20 @@ def run_ansible_item(  # noqa: CFQ002
     else:
         machine_ips = [ip_machine]
 
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{working_directory_path}/{hosts_file_name}"
-    _LOGGER.debug(f"Saving {hosts_file_name} file to {hosts_file_path}")
+    # The item name is catalogue-controlled and is used as a filename. Refuse
+    # traversal payloads and require the inventory to stay in the working dir.
+    try:
+        hosts_file_path = str(
+            confined_path(
+                working_directory_path,
+                f"hosts-{validate_path_component(item, 'item name')}.ini",
+            )
+        )
+    except UnsafePathComponentError as exc:
+        _LOGGER.error("Refusing to create inventory file: %s", exc)
+        return 1
+
+    _LOGGER.debug("Saving inventory file to %s", hosts_file_path)
 
     inventory_content = f"[{server_name}]\n"
     inventory_content += "\n".join(machine_ips) + "\n\n"
@@ -605,8 +626,13 @@ def run_post_ansible_operations(
     internal_ip_machine: str,
 ) -> None:
     """Run post ansible operation if something goes wrong."""
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{command_path}/{repo_name}/{hosts_file_name}"
+    hosts_file_path = str(
+        confined_path(
+            command_path,
+            validate_path_component(repo_name, "repository name"),
+            f"hosts-{validate_path_component(item, 'item name')}.ini",
+        )
+    )
 
     inventory_content = f"[{server_name}]\n"
     inventory_content += "\n".join([internal_ip_machine]) + "\n\n"
