@@ -79,11 +79,17 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
     # --- Handle dynamic lookups ---
     if variable_name == "os_network_name" and federee == Federee.ECMWF.value:
         if openstack_api:
-            networks = list(openstack_api.network.networks())
-            for net in networks:
-                if "private" in net.name.lower():
-                    os_network_name = net.name
-            raise ValueError("No network containing 'private' found.")
+            network = next(
+                (
+                    net
+                    for net in openstack_api.network.networks()
+                    if "private" in (net.name or "").lower()
+                ),
+                None,
+            )
+            if network is None:
+                raise ValueError("No network containing 'private' found.")
+            os_network_name = network.name
 
     hub_item_env_variables_map["os_network_name"] = {
         Federee.ECMWF.value: os_network_name,
@@ -92,13 +98,22 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
 
     if variable_name == "os_subnet_name" and federee == Federee.ECMWF.value:
         if openstack_api:
-            networks = list(openstack_api.network.networks())
-            for net in networks:
-                if "private" in net.name.lower():
-                    subnets = list(openstack_api.network.subnets(network_id=net.id))
-                    if subnets:
-                        os_subnetwork_name = subnets[0].name
-            raise ValueError("No subnet found for network containing 'private'.")
+            network = next(
+                (
+                    net
+                    for net in openstack_api.network.networks()
+                    if "private" in (net.name or "").lower()
+                ),
+                None,
+            )
+            if network is None:
+                raise ValueError("No subnet found for network containing 'private'.")
+            subnet = next(
+                iter(openstack_api.network.subnets(network_id=network.id)), None
+            )
+            if subnet is None:
+                raise ValueError("No subnet found for network containing 'private'.")
+            os_subnetwork_name = subnet.name
 
     hub_item_env_variables_map["os_subnet_name"] = {
         Federee.ECMWF.value: os_subnetwork_name,
