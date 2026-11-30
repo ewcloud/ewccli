@@ -952,14 +952,15 @@ class OpenstackBackend:
             flavour = conn.compute.find_flavor(flavour_name)
 
             if not flavour:
-                for flavor in conn.compute.flavors():
-                    _LOGGER.debug(
-                        f"Name: {flavor.name}, ID: {flavor.id}, VCPUs: {flavor.vcpus}, RAM: {flavor.ram} MB"
-                    )
+                available_flavours = ", ".join(
+                    f"{flavor.name} (ID: {flavor.id}, VCPUs: {flavor.vcpus}, RAM: {flavor.ram} MB)"
+                    for flavor in conn.compute.flavors()
+                )
 
                 return (
                     False,
-                    f"Unknown flavour ({flavour_name}). Check the flavour list in the debug logs.",
+                    f"❌ Unknown flavour ({flavour_name}).\n"
+                    f"Available flavours: [bold green]{available_flavours}[/bold green]",
                 )
 
         if security_groups is not None:
@@ -1435,7 +1436,8 @@ class OpenstackBackend:
 
         return NetworkResult(False, False)
 
-    def ssh_key_matches_openstack(self, public_key_path: str, keypair: Any) -> bool:
+    @staticmethod
+    def ssh_key_matches_openstack(public_key_path: str, keypair: Any) -> bool:
         """
         Check whether the local SSH public key matches the OpenStack keypair.
 
@@ -1492,8 +1494,8 @@ class OpenstackBackend:
         existing_key = conn.compute.find_keypair(keypair_name)
 
         if existing_key:
-            match = OpenstackBackend.ssh_key_matches_openstack(
-                conn, keypair=existing_key, public_key_path=public_key_path
+            match = self.ssh_key_matches_openstack(
+                public_key_path=public_key_path, keypair=existing_key
             )
 
             if not match:

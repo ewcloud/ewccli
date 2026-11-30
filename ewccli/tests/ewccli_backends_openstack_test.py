@@ -518,21 +518,13 @@ def test_add_external_ip_without_private_network_returns_error(backend, monkeypa
     conn.network.create_ip.assert_not_called()
 
 
-def test_unknown_flavour_lists_flavours_at_debug_level(backend, monkeypatch):
+def test_unknown_flavour_lists_available_flavours_in_message(backend):
     conn = MagicMock()
     conn.compute.find_image.return_value = SimpleNamespace(name="Ubuntu")
     conn.compute.find_flavor.return_value = None
     conn.compute.flavors.return_value = [
         SimpleNamespace(name="m1.tiny", id="1", vcpus=1, ram=1024)
     ]
-    info_messages = []
-    debug_messages = []
-    monkeypatch.setattr(
-        backend_module._LOGGER, "info", lambda msg: info_messages.append(msg)
-    )
-    monkeypatch.setattr(
-        backend_module._LOGGER, "debug", lambda msg: debug_messages.append(msg)
-    )
 
     valid, message = backend.check_server_inputs(
         conn=conn,
@@ -543,9 +535,9 @@ def test_unknown_flavour_lists_flavours_at_debug_level(backend, monkeypatch):
     )
 
     assert valid is False
-    assert "debug logs" in message
-    assert any("m1.tiny" in msg for msg in debug_messages)
-    assert not any("m1.tiny" in msg for msg in info_messages)
+    assert "Unknown flavour (missing-flavour)" in message
+    assert "m1.tiny" in message
+    assert "debug logs" not in message
 
 
 def test_get_project_id_handles_sdk_exception(backend):
@@ -557,3 +549,38 @@ def test_get_project_id_handles_sdk_exception(backend):
         authenticator = None
 
     assert backend.get_project_id(BrokenConnection()) is None
+
+
+#############################################################
+# Keypair helper API (BUG-03)
+#############################################################
+
+
+def test_ssh_key_matches_openstack_can_be_called_on_class(tmp_path):
+    """The helper is a static method and needs no backend instance."""
+    key = "ssh-rsa AAAATESTKEY user@test"
+    pub_file = tmp_path / "id_rsa.pub"
+    pub_file.write_text(key)
+
+    result = OpenstackBackend.ssh_key_matches_openstack(
+        public_key_path=str(pub_file),
+        keypair=SimpleNamespace(public_key=key),
+    )
+
+    assert result is True
+
+
+def test_create_keypair_reuses_matching_existing_key(backend, tmp_path):
+    """create_keypair must pass the file path, not the connection, as self."""
+    key = "ssh-rsa AAAATESTKEY user@test"
+    pub_file = tmp_path / "id_rsa.pub"
+    pub_file.write_text(key + "\n")
+
+    conn = MagicMock()
+    conn.compute.find_keypair.return_value = SimpleNamespace(public_key=key)
+
+    result, message = backend.create_keypair(conn, "mykey", str(pub_file))
+
+    assert result.success is True
+    assert "already exists" in message
+    conn.compute.create_keypair.assert_not_called()

@@ -188,6 +188,7 @@ def test_create_dry_run(runner):
     print("TRACEBACK:", result.exc_info)
 
     assert result.exit_code == 0
+    assert result.exception is None
     assert "Dry run" in result.output
 
 
