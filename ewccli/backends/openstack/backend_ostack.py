@@ -953,11 +953,14 @@ class OpenstackBackend:
 
             if not flavour:
                 for flavor in conn.compute.flavors():
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         f"Name: {flavor.name}, ID: {flavor.id}, VCPUs: {flavor.vcpus}, RAM: {flavor.ram} MB"
                     )
 
-                return False, f"Unknown flavour ({flavour_name}). Check list above."
+                return (
+                    False,
+                    f"Unknown flavour ({flavour_name}). Check the flavour list in the debug logs.",
+                )
 
         if security_groups is not None:
             for security_group_name in security_groups:
@@ -1109,22 +1112,20 @@ class OpenstackBackend:
                 " Use --force if you want to delete it anyway.",
             )
 
-        # Delete the instance
-        # and wait for it...
-        conn.compute.delete_server(server_info)
-
-        time.sleep(10)
-        # # Verify if the server exists
-        # server_info = conn.get_server(name_or_id=server_name)
-
-        # if not server_info:
-        #     try:
-        #         conn.compute.wait_for_delete(
-        #             server_info,
-        #             wait=wait_time_s
-        #         )
-        #     except openstack.exceptions.ResourceTimeout:
-        #         return ServerResult(False, False, 1), f"ResourceTimeout/delete ({server_name})"
+        # Delete the instance and wait for the deletion to complete.
+        try:
+            conn.compute.delete_server(server_info)
+            conn.compute.wait_for_delete(server_info, wait=wait_time_s)
+        except openstack.exceptions.ResourceTimeout:
+            return (
+                ServerResult(False, False, 1),
+                f"ResourceTimeout/delete ({server_name})",
+            )
+        except openstack.exceptions.SDKException as ex:
+            return (
+                ServerResult(False, False, 1),
+                f"Failed to delete ({server_name}) due to: {ex}",
+            )
 
         return ServerResult(True, True, 0), f"({server_name}) deleted successfully."
 
@@ -1137,10 +1138,31 @@ class OpenstackBackend:
         """Detach and release external IP from the machine."""
         try:
             ports = list(conn.network.ports(device_id=server.id))
-            server_port = ports[0]
+            server_port = next((port for port in ports if port.id), None)
+            if server_port is None:
+                return (
+                    ExternalIPResult(False, False),
+                    f"No port found for server {server.name}.",
+                )
 
             floating_ips = list(conn.network.ips(port_id=server_port.id))
-            fip = floating_ips[0]
+            fip = (
+                next(
+                    (
+                        ip
+                        for ip in floating_ips
+                        if ip.floating_ip_address == external_ip
+                    ),
+                    None,
+                )
+                if external_ip
+                else next(iter(floating_ips), None)
+            )
+            if fip is None:
+                return (
+                    ExternalIPResult(False, False),
+                    f"No floating IP ({external_ip}) found on port {server_port.id}.",
+                )
 
             _LOGGER.debug(
                 f"Found floating IP {fip.floating_ip_address} on port {server_port.id}"
@@ -1158,7 +1180,7 @@ class OpenstackBackend:
                 f"Floating IP ({fip.floating_ip_address}) released back to the pool."
             )
 
-        except Exception as e:
+        except openstack.exceptions.SDKException as e:
             error_msg = f"Floating IP ({external_ip}) not detached/released due to: {e}"
             _LOGGER.error(error_msg)
             return ExternalIPResult(False, False), error_msg
@@ -1225,7 +1247,9 @@ class OpenstackBackend:
         :param conn: The OpenStack connection
         :param server: Server object
         :param network_name: Name of the network the port must belong to
-        :returns: The matching Port (falls back to the first port found)
+        :returns: The matching Port
+        :raises openstack.exceptions.NotFoundException: if the network or a
+            port on that network cannot be found
         """
         ports = list(conn.network.ports(device_id=server.id))
         if not ports:
@@ -1234,12 +1258,17 @@ class OpenstackBackend:
             )
 
         network = conn.network.find_network(network_name)
-        if network:
-            for port in ports:
-                if port.network_id == network.id:
-                    return port
+        if not network:
+            raise openstack.exceptions.NotFoundException(
+                f"Network '{network_name}' not found for server {server.name}."
+            )
 
-        return ports[0]
+        port = next((p for p in ports if p.network_id == network.id), None)
+        if port is None:
+            raise openstack.exceptions.NotFoundException(
+                f"No port on network '{network_name}' found for server {server.name}."
+            )
+        return port
 
     def add_external_ip(  # noqa: CFQ004, CCR001, C901
         self,
@@ -1272,14 +1301,39 @@ class OpenstackBackend:
 
         default_network = ewc_hub_config.DEFAULT_NETWORK_MAP.get(federee)
         if federee == Federee.ECMWF.value:
-            networks_identified = [n.name for n in self.list_networks(conn=conn)]
-            private_network_name = [
-                n for n in networks_identified if default_network in n
-            ][0]
+            private_network_name = next(
+                (
+                    network.name
+                    for network in self.list_networks(conn=conn)
+                    if default_network and default_network in (network.name or "")
+                ),
+                None,
+            )
+            if private_network_name is None:
+                return (
+                    ExternalIPResult(False, False),
+                    f"No network matching '{default_network}' found for {federee}.",
+                    None,
+                )
         else:
             private_network_name = default_network
 
-        for c in server["addresses"][private_network_name]:
+        if not private_network_name:
+            return (
+                ExternalIPResult(False, False),
+                f"No default network configured for {federee}.",
+                None,
+            )
+
+        addresses = server["addresses"].get(private_network_name, [])
+        if not addresses:
+            return (
+                ExternalIPResult(False, False),
+                f"No addresses found on network '{private_network_name}' for server {server.name}.",
+                None,
+            )
+
+        for c in addresses:
             if c.get("OS-EXT-IPS:type"):
                 networks_ips[c["OS-EXT-IPS:type"]] = c.get("addr")
 
@@ -1301,10 +1355,9 @@ class OpenstackBackend:
                 conn.network.ips(status="DOWN", floating_network_id=network.id)
             )
 
-            if floating_ips:
-                floating_ip = floating_ips[0]
-            else:
-                floating_ip = conn.network.create_ip(floating_network_id=network.id)
+            floating_ip = next(iter(floating_ips), None) or conn.network.create_ip(
+                floating_network_id=network.id
+            )
 
             server_port = self._get_server_port(
                 conn=conn, server=server, network_name=private_network_name
@@ -1318,7 +1371,7 @@ class OpenstackBackend:
                     f"associated to any port of server {server.name}."
                 )
 
-        except Exception as e:
+        except openstack.exceptions.SDKException as e:
             return (
                 ExternalIPResult(False, False),
                 f"Floating IP was not attached to VM {server.name} due to: {e}",
@@ -1531,7 +1584,7 @@ class OpenstackBackend:
         # Invalid credentials make current_project_id raise HTTP errors here.
         try:
             project_id = cast(Optional[str], getattr(conn, "current_project_id", None))
-        except Exception as ex:  # noqa: BLE001
+        except (AttributeError, KeyError, TypeError, openstack.exceptions.SDKException) as ex:
             _LOGGER.warning(f"Could not resolve the current project ID: {ex}")
             project_id = None
         if project_id:
