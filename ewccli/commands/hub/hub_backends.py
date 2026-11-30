@@ -8,26 +8,95 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import re
 import shutil
 import socket
 import sys
-import json
 import time
 from pathlib import Path
 from typing import Tuple, Optional, Dict
+from urllib.parse import ParseResult, urlparse
 
 import requests
 from openstack import connection
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
+from ewccli.commands.hub.path_security import confined_path
+from ewccli.commands.hub.path_security import UnsafePathComponentError
+from ewccli.commands.hub.path_security import validate_path_component
 from ewccli.enums import Federee
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.logger import get_logger
+from ewccli.secrets import build_safe_extra_vars
+from ewccli.secrets import infer_secret_env_names
 
 _LOGGER = get_logger(__name__)
 
 ansible_backend = AnsibleBackend()
+
+# Catalogue-controlled values are validated before they reach a git command.
+# The source allowlist deliberately excludes shell metacharacters (quotes,
+# '$', ';', '|', backticks, whitespace, ...). Values are then passed as argv,
+# so even an unexpected value can never be interpreted as a shell fragment.
+_SAFE_SOURCE_CHARS = re.compile(r"^[A-Za-z0-9._~/:+@%?=,-]+$")
+_SCP_LIKE_SOURCE = re.compile(
+    r"^[A-Za-z0-9._~%-]+@[A-Za-z0-9._~%-]+:[A-Za-z0-9._~/-]+$"
+)
+_ALLOWED_GIT_SCHEMES = frozenset({"http", "https", "ssh", "git", "file"})
+_GIT_REF_CHARS = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+# The GitHub accessibility probe must only ever call the GitHub API. A
+# catalogue-controlled source is parsed and rebuilt from validated components
+# instead of being rewritten with str.replace (SEC-07).
+_GITHUB_API_HOSTS = frozenset({"github.com", "api.github.com"})
+# Owner/repo names: no leading '-' or '.', no '..' component traversal.
+_GITHUB_REPO_COMPONENT = re.compile(r"^(?![-.])(?!.*\.\.)[A-Za-z0-9._-]+$")
+
+
+def validate_git_source(source: str) -> str:
+    """Validate a git remote from the catalogue and return it unchanged.
+
+    Raises:
+        ValueError: if the value is not a supported git URL shape.
+    """
+    if not source or not isinstance(source, str):
+        raise ValueError("git source must be a non-empty string")
+    if source.startswith("-"):
+        raise ValueError("git source must not start with '-'")
+    if not _SAFE_SOURCE_CHARS.fullmatch(source):
+        raise ValueError("git source contains unsupported characters")
+    parsed = urlparse(source)
+    if parsed.scheme:
+        if parsed.scheme not in _ALLOWED_GIT_SCHEMES:
+            raise ValueError("unsupported git URL scheme")
+        if parsed.scheme == "file":
+            if not parsed.path:
+                raise ValueError("git file URL must include a path")
+        elif not parsed.netloc:
+            raise ValueError("git URL must include a host")
+    elif not _SCP_LIKE_SOURCE.fullmatch(source):
+        raise ValueError("git source must be a URL or a user@host:path remote")
+    return source
+
+
+def validate_git_ref(ref: str) -> str:
+    """Validate a git ref (tag, branch or commit) from the catalogue.
+
+    Raises:
+        ValueError: if the value could be mistaken for a git option or is not
+            a plain ref name.
+    """
+    if not ref or not isinstance(ref, str):
+        raise ValueError("git ref must be a non-empty string")
+    if ref.startswith("-"):
+        raise ValueError("git ref must not start with '-'")
+    if not _GIT_REF_CHARS.fullmatch(ref):
+        raise ValueError("git ref contains unsupported characters")
+    if ref.startswith("/") or ref.endswith("/") or ".." in ref:
+        raise ValueError("git ref must be a tag, branch or commit name")
+    return ref
+
 
 HUB_ENV_VARIABLES_MAP: Dict[str, Dict[str, str]] = {
     "os_network_name": {Federee.ECMWF.value: "", Federee.EUMETSAT.value: "private"},
@@ -117,6 +186,55 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
     return hub_item_env_variables_map[variable_name][federee]
 
 
+def _validate_github_url(parsed: ParseResult) -> None:
+    """Reject anything that is not a plain, credential-free HTTPS GitHub URL."""
+    if parsed.scheme != "https":
+        raise ValueError("repository source must use https")
+    if parsed.hostname not in _GITHUB_API_HOSTS:
+        raise ValueError("repository source must be hosted on github.com")
+    if ":" in parsed.netloc or "@" in parsed.netloc:
+        raise ValueError("repository source must not contain a port or credentials")
+    if parsed.query or parsed.fragment or parsed.params:
+        raise ValueError("repository source must not contain query or fragment")
+
+
+def _github_repo_path(parsed: ParseResult) -> Tuple[str, str]:
+    """Extract a validated ``(owner, repo)`` pair from a parsed GitHub URL."""
+    parts = [part for part in parsed.path.split("/") if part]
+    if parsed.hostname == "api.github.com":
+        if parts[:1] != ["repos"]:
+            raise ValueError("repository source must point to a GitHub repository")
+        parts = parts[1:]
+
+    if len(parts) != 2:
+        raise ValueError("repository source must be https://github.com/<owner>/<repo>")
+    if not all(_GITHUB_REPO_COMPONENT.fullmatch(part) for part in parts):
+        raise ValueError("invalid GitHub owner or repository name")
+    return parts[0], parts[1]
+
+
+def build_github_api_url(source: str) -> str:
+    """Validate a git source and return its canonical GitHub API URL.
+
+    Only plain HTTPS repository URLs on ``github.com``
+    (``<owner>/<repo>``) or ``api.github.com``
+    (``/repos/<owner>/<repo>``) are accepted. The URL is rebuilt from the
+    validated path components, so credentials, query strings, fragments and
+    arbitrary hosts can never reach ``requests.get`` or the logs.
+
+    Raises:
+        ValueError: if the source is not a supported GitHub repository URL.
+    """
+    normalized = source.strip().rstrip("/") if isinstance(source, str) else ""
+    if normalized.endswith(".git"):
+        normalized = normalized[:-4]
+
+    parsed = urlparse(normalized)
+    _validate_github_url(parsed)
+    owner, repo = _github_repo_path(parsed)
+    return f"https://api.github.com/repos/{owner}/{repo}"
+
+
 def check_github_repo_accessible(source: str) -> bool:
     """
     Check if a GitHub repository exists and is publicly accessible.
@@ -127,31 +245,37 @@ def check_github_repo_accessible(source: str) -> bool:
     Returns:
         bool: True if the repository is accessible, False otherwise.
     """
-    # Remove trailing .git if present
-    if source.endswith(".git"):
-        source = source[:-4]
+    # Validate before any network I/O: a non-GitHub source is never requested.
+    try:
+        api_url = build_github_api_url(source)
+    except ValueError:
+        _LOGGER.error(
+            "Refusing repository accessibility check: source is not a"
+            " supported GitHub repository URL"
+        )
+        return False
 
-    # Normalize trailing slash
-    source = source.rstrip("/")
-
-    # Build API URL
-    api_url = source.replace("https://github.com/", "https://api.github.com/repos/")
-
+    accessible = False
     try:
         response = requests.get(api_url, timeout=5)
+    except requests.RequestException as exc:
+        # Exception text usually repeats the request URL; log only its type.
+        _LOGGER.error(
+            "Network error while checking GitHub repository (%s)",
+            type(exc).__name__,
+        )
+    else:
         if response.status_code == 200:
-            _LOGGER.info(f"✅ Repository is accessible: [blue]{source}[/blue]")
-            return True
+            _LOGGER.info("✅ Repository is accessible: %s", api_url)
+            accessible = True
         elif response.status_code == 404:
-            _LOGGER.error(f"❌ Repository not found: [red]{source}[/red]")
+            _LOGGER.error("❌ Repository not found: %s", api_url)
         else:
             _LOGGER.error(
-                f"⚠️ Unexpected response ({response.status_code}) when checking: {source}"
+                "⚠️ Unexpected response (%s) when checking GitHub repository",
+                response.status_code,
             )
-    except requests.RequestException as e:
-        _LOGGER.error(f"🚨 Network error while accessing repository: {e}")
-
-    return False
+    return accessible
 
 
 def _clone_repository(
@@ -176,12 +300,26 @@ def _clone_repository(
     _LOGGER.info(
         f"⬇️ Starting to clone the repository '{repo_name}' into {command_path}..."
     )
-    git_command = [
-        f"""[ -d "$(basename '{source}' .git)/.git" ] || git clone '{source}' """
-    ]
+
+    # The previous shell snippet used `basename "$source" .git` to skip an
+    # existing clone. Do that check in Python so no catalogue value is ever
+    # embedded in a shell string.
+    source_name = source.rstrip("/").rsplit("/", 1)[-1]
+    if source_name.endswith(".git"):
+        source_name = source_name[: -len(".git")]
+    if source_name and (Path(command_path) / source_name / ".git").is_dir():
+        _LOGGER.info(
+            "📁 Main Repository %s already exists at %s. Skipping git clone.",
+            repo_name,
+            command_path,
+        )
+        return 0, ""
+
+    # '--' makes the remote an explicit positional argument, and the source
+    # was validated by git_clone_item before it got here.
     return run_command_from_host(
         description="git clone repository",
-        command=git_command,
+        command=["git", "clone", "--", source],
         cwd=command_path,
         dry_run=dry_run,
     )
@@ -200,10 +338,30 @@ def _checkout_ref(
     """
     _LOGGER.info(f"🔒 Checking out ref '{ref}' for repository '{repo_name}'...")
 
-    checkout_command = [
-        f"git -C '{repo_path}' fetch --tags --force origin && "
-        f"git -C '{repo_path}' checkout --force '{ref}'"
+    # Two argv calls replace the previous `fetch ... && checkout ...` shell
+    # string. No catalogue value is interpreted by a shell.
+    fetch_command = [
+        "git",
+        "-C",
+        str(repo_path),
+        "fetch",
+        "--tags",
+        "--force",
+        "origin",
     ]
+    return_code, message = run_command_from_host(
+        description=f"git fetch tags for {repo_name}",
+        command=fetch_command,
+        cwd=command_path,
+        dry_run=dry_run,
+    )
+    if return_code != 0:
+        return (
+            return_code,
+            f"Could not fetch refs for item repository '{repo_name}'.\n{message}",
+        )
+
+    checkout_command = ["git", "-C", str(repo_path), "checkout", "--force", ref]
     return_code, message = run_command_from_host(
         description=f"git checkout ref {ref}",
         command=checkout_command,
@@ -249,6 +407,24 @@ def git_clone_item(
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
+    # Reject unsafe catalogue values before any command or network request.
+    # Error messages are static so untrusted values are never echoed back.
+    try:
+        validate_git_source(source)
+        if ref is not None:
+            validate_git_ref(ref)
+    except ValueError as exc:
+        return 1, f"Invalid catalogue source or version: {exc}"
+
+    # The repository name becomes a directory below command_path; validate it
+    # independently of the URL and verify the final path stays inside it.
+    try:
+        repo_path = confined_path(
+            command_path, validate_path_component(repo_name, "repository name")
+        )
+    except UnsafePathComponentError as exc:
+        return 1, f"Invalid catalogue repository name: {exc}"
+
     _LOGGER.info("Git clone item...")
     ########################################################################
     # Git clone item to the correct path
@@ -259,8 +435,6 @@ def git_clone_item(
 
     # Create the directory if it doesn't exist
     dir_path.mkdir(parents=True, exist_ok=True)
-
-    repo_path = Path(f"{command_path}/{repo_name}")
 
     if force and repo_path.exists():
         # Delete the folder and all its contents
@@ -348,6 +522,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     working_directory_path: str,
     extra_vars: str,
     env: Dict[str, str],
+    secret_env_names: Optional[Dict[str, str]] = None,
 ) -> int:
     """Run the item playbook, retrying on failure."""
     ansible_command = [
@@ -377,6 +552,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
             ],
             extra_vars=extra_vars,
             env=env,
+            secret_env_names=secret_env_names,
         )
 
         if return_code == 0:
@@ -407,6 +583,7 @@ def run_ansible_item(  # noqa: CFQ002
     working_directory_path: str,
     ssh_private_key_path: str,
     dry_run: bool = False,
+    secret_env_names: Optional[Dict[str, str]] = None,
 ) -> int:
     """Run item based on Ansible Playbook."""
     if dry_run:
@@ -423,9 +600,20 @@ def run_ansible_item(  # noqa: CFQ002
     else:
         machine_ips = [ip_machine]
 
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{working_directory_path}/{hosts_file_name}"
-    _LOGGER.debug(f"Saving {hosts_file_name} file to {hosts_file_path}")
+    # The item name is catalogue-controlled and is used as a filename. Refuse
+    # traversal payloads and require the inventory to stay in the working dir.
+    try:
+        hosts_file_path = str(
+            confined_path(
+                working_directory_path,
+                f"hosts-{validate_path_component(item, 'item name')}.ini",
+            )
+        )
+    except UnsafePathComponentError as exc:
+        _LOGGER.error("Refusing to create inventory file: %s", exc)
+        return 1
+
+    _LOGGER.debug("Saving inventory file to %s", hosts_file_path)
 
     inventory_content = f"[{server_name}]\n"
     inventory_content += "\n".join(machine_ips) + "\n\n"
@@ -456,10 +644,17 @@ def run_ansible_item(  # noqa: CFQ002
     _LOGGER.info(f"Deploying Ansible Playbook item {item}...")
     _LOGGER.info("⏳ This could take a few minutes, grab a beverage meanwhile...")
 
-    if item_inputs:
-        extra_vars = json.dumps(item_inputs)
-    else:
-        extra_vars = ""
+    # Sensitive inputs stay in the process environment. Only a lookup
+    # expression is forwarded to Ansible, so the secret never appears in the
+    # command line, the ansible-runner `args` file or the CLI logs.
+    effective_secret_env_names = {
+        **infer_secret_env_names(item_inputs),
+        **(secret_env_names or {}),
+    }
+    extra_vars = build_safe_extra_vars(item_inputs, effective_secret_env_names)
+    # Secret values already live in os.environ (where ansible-runner inherits
+    # them). Do NOT copy them into `env`: ansible-runner writes `envvars` to a
+    # plaintext file in its private data directory.
 
     # A freshly provisioned VM may need some time before sshd starts taking in
     # traffic. Wait for it silently instead of letting Ansible fail loudly on
@@ -483,6 +678,7 @@ def run_ansible_item(  # noqa: CFQ002
         working_directory_path=working_directory_path,
         extra_vars=extra_vars,
         env=env,
+        secret_env_names=effective_secret_env_names,
     )
 
 
@@ -494,8 +690,13 @@ def run_post_ansible_operations(
     internal_ip_machine: str,
 ) -> None:
     """Run post ansible operation if something goes wrong."""
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{command_path}/{repo_name}/{hosts_file_name}"
+    hosts_file_path = str(
+        confined_path(
+            command_path,
+            validate_path_component(repo_name, "repository name"),
+            f"hosts-{validate_path_component(item, 'item name')}.ini",
+        )
+    )
 
     inventory_content = f"[{server_name}]\n"
     inventory_content += "\n".join([internal_ip_machine]) + "\n\n"
@@ -517,6 +718,7 @@ def run_ansible_playbook_item(  # noqa: CFQ002
     ssh_private_key_path: str,
     item_inputs: Optional[Dict[str, str]],
     dry_run: bool = False,
+    secret_env_names: Optional[Dict[str, str]] = None,
 ) -> Tuple[int, str]:
     """Deploy Ansible item."""
     ansible_return_code = run_ansible_item(
@@ -530,6 +732,7 @@ def run_ansible_playbook_item(  # noqa: CFQ002
         working_directory_path=working_directory_path,
         ssh_private_key_path=ssh_private_key_path,
         dry_run=dry_run,
+        secret_env_names=secret_env_names,
     )
 
     if ansible_return_code != 0:

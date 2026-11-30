@@ -11,7 +11,6 @@
 import os
 import sys
 import yaml
-import typing
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 import rich_click as click
@@ -22,6 +21,13 @@ from pydantic import ValidationError, create_model
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import download_items
+from ewccli.commands.hub.catalog_types import parse_catalog_type
+from ewccli.commands.hub.catalog_types import UnsupportedCatalogTypeError
+from ewccli.commands.hub.path_security import build_item_output_path
+from ewccli.commands.hub.path_security import confined_path
+from ewccli.commands.hub.path_security import confined_relative_path
+from ewccli.commands.hub.path_security import UnsafePathComponentError
+from ewccli.commands.hub.path_security import validate_path_component
 from ewccli.commands.hub.hub_utils import verify_item_is_deployable
 from ewccli.commands.hub.hub_utils import extract_annotations
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
@@ -49,6 +55,9 @@ from ewccli.enums import HubItemCLIKeys
 from ewccli.enums import HubItemOherAnnotation
 from ewccli.logger import get_logger
 from ewccli.profile import ProfileStore
+from ewccli.secrets import SensitiveInputError
+from ewccli.secrets import is_sensitive_item_input
+from ewccli.secrets import resolve_sensitive_item_inputs
 
 _LOGGER = get_logger(__name__)
 
@@ -186,25 +195,29 @@ def validate_item_input_types(  # noqa: CCR001
     if not item_info_input_spec or not parsed_inputs:
         return ""
 
-    # # Prepare safe globals with all typing names
-    safe_globals = {k: getattr(typing, k) for k in dir(typing) if not k.startswith("_")}
-    safe_globals.update({"Any": Any})  # Add Any from builtins
-
     # Build a dict of pydantic fields: { field_name: (python_type, required) }
     fields = {}
     expected_types_map = {}  # Keep original type strings for error messages
+    type_errors = []
 
     for entry in item_info_input_spec:
-        name = entry["name"]
-        type_expr = entry["type"]
-        expected_types_map[name] = type_expr  # Save for later display
+        name = entry.get("name")
+        type_expr = entry.get("type")
+        if not isinstance(name, str) or not name:
+            type_errors.append(f"catalog input has no valid 'name': {entry!r}")
+            continue
 
+        expected_types_map[name] = str(type_expr)  # Save for later display
         try:
-            py_type = eval(type_expr, safe_globals)
-        except Exception:
-            py_type = Any
+            py_type = parse_catalog_type(type_expr)
+        except UnsupportedCatalogTypeError as exc:
+            type_errors.append(f"{name}: {exc}")
+            continue
 
         fields[name] = (py_type, ...)  # ... = required field
+
+    if type_errors:
+        return "Invalid catalog input type definitions:\n  " + "\n  ".join(type_errors)
 
     # Create a dynamic Pydantic model
     dinamic_inputs = create_model("DynamicInputs", **fields)
@@ -333,7 +346,11 @@ _ITEM_INPUT_MESSAGE = (
     "Note:\n"
     "  When passing lists or dictionaries, the syntax used to parse inputs is same as yaml.\n\n"
     "Via environment variable (comma-separated):\n"
-    "  EWC_CLI_ITEM_INPUTS=\"key1=value1,retries=3,names=['a', 'b']\"\n"
+    "  EWC_CLI_ITEM_INPUTS=\"key1=value1,retries=3,names=['a', 'b']\"\n\n"
+    "Security:\n"
+    "  Inputs declared `sensitive: true` in the catalog cannot be passed here.\n"
+    "  Inject them from a secret manager / masked CI variable instead:\n"
+    "  EWC_CLI_SECRET_<INPUT_NAME> (upper-case, dashes replaced by underscores).\n"
 )
 
 
@@ -497,6 +514,13 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     item = os.getenv("EWC_CLI_HUB_ITEM") or item
     console.print(f"You selected {item} item from the EWC Community Hub.")
 
+    # The item can also come from EWC_CLI_HUB_ITEM, which bypasses the Click
+    # argument callback. Validate it before it is used in any generated path.
+    try:
+        validate_path_component(item, "item name")
+    except UnsafePathComponentError as exc:
+        raise click.ClickException(str(exc)) from exc
+
     item_info = ctx.obj["items"][item]
 
     # Retrieve item inputs of the selected item from the catalogue
@@ -513,6 +537,17 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     if item_inputs is None:
         item_inputs = {}
 
+    # Sensitive inputs are resolved from secret-manager / masked CI variables,
+    # never from --item-inputs or EWC_CLI_ITEM_INPUTS: those channels leak into
+    # shell history, process listings and CI logs.
+    try:
+        item_inputs, secret_env_names = resolve_sensitive_item_inputs(
+            item_inputs=item_inputs,
+            item_info_input_spec=item_info_input_spec,
+        )
+    except SensitiveInputError as exc:
+        raise click.UsageError(str(exc)) from exc
+
     ###################################
     # Check missing required parameters
     ###################################
@@ -521,8 +556,18 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         parsed_inputs=item_inputs, required_item_inputs=required_item_inputs
     )
 
+    # A catalog default must not silently replace a secret, and sensitive
+    # inputs with a default are still required from the environment.
+    missing_sensitive = [name for name in secret_env_names if name not in item_inputs]
+    if missing_sensitive:
+        missing_keys = list(missing_keys or []) + [
+            name for name in missing_sensitive if name not in (missing_keys or [])
+        ]
+
     if missing_keys:
-        message = prepare_missing_inputs_error_message(missing_keys)
+        message = prepare_missing_inputs_error_message(
+            missing_keys, item_info_input_spec=item_info_input_spec
+        )
         raise click.UsageError(f"{message}\n\n{_ITEM_INPUT_MESSAGE}")
 
     #####################################################################################
@@ -545,11 +590,23 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
 
     # Consider first element in the list!
     source = sources[0]
-    version = item_info.get("version")
+    version = (
+        str(item_info.get("version"))
+        if item_info.get("version") is not None
+        else "None"
+    )
+
+    # The version is interpolated into the clone directory name below. Reject
+    # traversal payloads here so even dry runs fail closed before any path is
+    # built or any subprocess is considered.
+    try:
+        validate_path_component(version, "item version")
+    except UnsafePathComponentError as exc:
+        raise click.ClickException(str(exc)) from exc
 
     is_source = classify_source(source=source)
 
-    _LOGGER.info(f"📦 Classified source '{source}' as: [blue]{is_source}[/blue]")
+    _LOGGER.info("📦 Classified source '%s' as: %s", source, is_source)
 
     working_directory_path = None
 
@@ -563,17 +620,32 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         #############################################################################
         # Git clone item to be deployed (public repository available in the internet)
         #############################################################################
-        # Define path for ~/.ewccli where everything is stored
+        # Define path for ~/.ewccli where everything is stored. Both parts of
+        # the name are validated and the resolved result is required to stay
+        # under the configured outputs directory (SEC-04).
         # random_id = generate_random_id()
         # cwd_command = f"{ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS}/{item}-{random_id}"
-        command_path = f"{ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS}/{item}-{version}"
-        repo_name = os.path.splitext(source.split("/")[-1])[0]
-        working_directory_path = f"{command_path}/{repo_name}"
+        try:
+            command_path = build_item_output_path(
+                ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS, item, version
+            )
+        except UnsafePathComponentError as exc:
+            raise click.ClickException(str(exc)) from exc
+
+        # The repository name is taken from the catalog source URL and is
+        # used as another directory component, so validate it as well.
+        repo_name = os.path.splitext(source.rstrip("/").rsplit("/", 1)[-1])[0]
+        try:
+            working_directory_path = str(confined_path(command_path, repo_name))
+        except UnsafePathComponentError as exc:
+            raise click.ClickException(
+                "Invalid catalog repository name: " + str(exc)
+            ) from exc
 
         git_clone_return_code, git_clone_message = git_clone_item(
             source=source,
             repo_name=repo_name,
-            command_path=command_path,
+            command_path=str(command_path),
             dry_run=dry_run,
             force=force,
             ref=version,
@@ -682,6 +754,11 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         # Prepare default parameters
         for d_item in default_item_inputs:
             default_item_input_name = d_item.get("name")
+
+            # Secrets never come from catalog defaults; they must be injected
+            # through EWC_CLI_SECRET_<INPUT_NAME>.
+            if is_sensitive_item_input(d_item):
+                continue
 
             # If default value is not provided by the user.
             if default_item_input_name not in item_inputs:
@@ -887,14 +964,27 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 " The Ansible playbook item cannot be installed."
             )
 
-        main_file_path = f"{working_directory_path}/{main_file_relative_path}"
-        requirements_file_path = (
-            f"{working_directory_path}/{requirements_file_relative_path}"
-        )
+        # Catalog-provided playbook paths may be nested (e.g.
+        # ``playbooks/item/main.yml``) but must never escape the working
+        # directory via ``..`` or an absolute path.
+        try:
+            main_file_path = str(
+                confined_relative_path(
+                    working_directory_path, str(main_file_relative_path)
+                )
+            )
+            requirements_file_path = str(
+                confined_relative_path(
+                    working_directory_path, str(requirements_file_relative_path)
+                )
+            )
+        except UnsafePathComponentError as exc:
+            raise click.ClickException(str(exc)) from exc
 
         ansible_status_code, ansible_message = run_ansible_playbook_item(
             item=item,
             item_inputs=item_inputs,
+            secret_env_names=secret_env_names,
             server_name=server_name,
             username=username,
             main_file_path=main_file_path,

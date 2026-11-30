@@ -216,7 +216,10 @@ IMPORTANT:
   command-line flags win over environment variables, which win over catalog
   values. See [Override precedence](#override-precedence).
 
-All your profiles are saved under `~/.ewccli/profiles`
+All your profiles are saved under `~/.ewccli/profiles`. The file is written
+atomically with `0600` permissions; if an existing profile file is readable or
+writable by other users, the CLI warns you and the next profile update restores
+`0600`. Profile names and other non-secret settings are never printed by `save`.
 
 You can manually add profiles in the same file and the ewccli can use them already.
 
@@ -270,7 +273,7 @@ useful in CI jobs and scripts.
 |------|----------------------|------------|--------------|
 | `--server-name` | `EWC_CLI_SERVER_NAME` | `hub deploy` | Name of the target VM (defaults to the item name). |
 | `--profile` | `EWC_CLI_LOGIN_PROFILE` | `hub deploy`, `infra` | Selects a saved profile from `~/.ewccli/profiles`. For `infra`, put it before the subcommand: `ewc infra --profile NAME create ...`. |
-| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. |
+| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies non-sensitive item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. Secrets are rejected here; see [Sensitive item inputs](#sensitive-item-inputs). |
 | `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
 | `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
 | `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
@@ -364,6 +367,67 @@ ewc hub deploy my-item \
 
 EWC_CLI_ITEM_INPUTS="key1=value1,retries=3,names=['a', 'b']" ewc hub deploy my-item
 ```
+
+### Sensitive item inputs
+
+Inputs declared `sensitive: true` (also `secret: true` or `no_log: true`) in
+`values.inputSpec` are never accepted through `--item-inputs` or
+`EWC_CLI_ITEM_INPUTS`. Those channels put the value in shell history, process
+listings and CI logs: the CLI forwards inputs to Ansible as JSON `--extra-vars`.
+
+Instead, export one masked variable per secret from your secret manager or CI
+system, named `EWC_CLI_SECRET_<INPUT_NAME>` (upper-case, with `-` replaced by
+`_`), and run the deploy normally:
+
+```bash
+export EWC_CLI_SECRET_BUCKET_LOGS_SECRET_KEY="$(vault read -field=key secret/ewc/s3)"
+export EWC_CLI_SECRET_VMAUTH_ADMIN_PASSWORD="$(vault read -field=password secret/ewc/loghub)"
+
+ewc hub deploy my-item --item-inputs tenancy_name=my-tenancy
+```
+
+Example CI configuration (GitHub Actions; the same idea applies to GitLab CI
+masked variables or any other secret manager):
+
+```yaml
+env:
+  EWC_CLI_SECRET_BUCKET_LOGS_ACCESS_KEY: ${{ secrets.BUCKET_LOGS_ACCESS_KEY }}
+  EWC_CLI_SECRET_BUCKET_LOGS_SECRET_KEY: ${{ secrets.BUCKET_LOGS_SECRET_KEY }}
+```
+
+The CLI reads these variables, checks that every sensitive input is present and
+non-empty (whitespace-only values count as missing), and forwards only a
+`lookup('env', ...)` expression to Ansible. Input names must contain only
+letters, digits and dashes so the generated variable name is valid; names that
+collide after normalisation are rejected. Secret values are excluded from the
+command line, the ansible-runner `args` file and CLI logs (Ansible task output
+is masked as well). A sensitive value supplied on the command line fails with a
+clear error instead of being deployed.
+
+For S3-based items, use a **dedicated, rotatable credential scoped to read-only
+access to the `bucket-logs` prefix only**. A minimal policy looks like:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::<bucket>",
+      "Condition": {"StringLike": {"s3:prefix": "bucket-logs/*"}}
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::<bucket>/bucket-logs/*"
+    }
+  ]
+}
+```
+
+Never reuse a bucket-owner or write-capable key, and never commit the
+credential to the item repository or catalogue.
 
 Use a custom catalog, simulate a deployment, or create a plain VM without an
 item:

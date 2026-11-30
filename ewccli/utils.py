@@ -12,7 +12,7 @@ import subprocess
 import secrets
 import string
 from datetime import datetime, timezone
-from typing import Optional, Tuple, List
+from typing import Optional, Tuple, Sequence
 
 import requests
 
@@ -32,26 +32,41 @@ def generate_random_id(length: int = 10) -> str:
 
 def run_command_from_host(
     description: str,
-    command: List[str],
+    command: Sequence[str],
     timeout: Optional[int] = None,
     cwd: Optional[str] = None,
     env: Optional[dict[str, str]] = None,
     dry_run: bool = False,
 ) -> Tuple[int, str]:
-    """Run command with subprocess."""
-    _LOGGER.debug(
-        '"%s" -> exec command "%s" with timeout %s', description, command, timeout
-    )
+    """Run an argv list with subprocess, without invoking a shell.
+
+    ``command`` must be a sequence of arguments, e.g. ``["git", "clone", url]``.
+    Catalogue- or user-provided values are passed as individual arguments, so
+    shell metacharacters in them can never be interpreted by a shell. A single
+    string is rejected to prevent accidental shell-style commands.
+    """
+    if isinstance(command, (str, bytes)):
+        raise TypeError(
+            "command must be a sequence of arguments, not a single command string"
+        )
+
+    argv = list(command)
+    if not argv:
+        raise ValueError("command must contain at least one argument")
+    if not all(isinstance(arg, str) for arg in argv):
+        raise TypeError("all command arguments must be strings")
+
+    _LOGGER.debug('"%s" -> exec argv %s with timeout %s', description, argv, timeout)
 
     if dry_run:
         return 0, "Dry run. No actions."
 
     try:
         result = subprocess.run(
-            command,
+            argv,
             capture_output=True,
             text=True,  # The output is decoded to a string
-            shell=True,
+            shell=False,  # argv is executed directly; no shell interpolation
             check=True,  # raise CalledProcessError if non-zero exit code
             cwd=cwd,
             env=env,

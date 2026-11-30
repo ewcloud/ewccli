@@ -33,6 +33,8 @@ from ewccli.enums import HubItemOherAnnotation
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import download_items
 from ewccli.logger import get_logger
+from ewccli.secrets import is_sensitive_item_input
+from ewccli.secrets import sensitive_input_env_name
 
 _LOGGER = get_logger(__name__)
 
@@ -474,7 +476,11 @@ def _format_input_line(mi: Dict[str, Any], mandatory: bool, default_str: str) ->
     type_ = mi.get("type")
     desc = mi.get("description")
     tag = "(mandatory)" if mandatory else "(optional)"
-    return f"{tag} {name}: ({type_}){default_str}: {desc}\n"
+    line = f"{tag} {name}: ({type_}){default_str}: {desc}"
+    if is_sensitive_item_input(mi):
+        env_name = sensitive_input_env_name(str(name))
+        line += f" [secret: set {env_name} from a secret manager / masked CI variable]"
+    return line + "\n"
 
 
 def _maybe_add_to_deploy_cmd(
@@ -482,7 +488,7 @@ def _maybe_add_to_deploy_cmd(
     mi: Dict[str, Any],
     mandatory: bool,
 ) -> str:
-    if mandatory:
+    if mandatory and not is_sensitive_item_input(mi):
         name = mi.get("name")
         return f"{deploy_cmd} --item-inputs {name}='<>'"
     return deploy_cmd
