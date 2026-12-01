@@ -10,11 +10,15 @@
 import subprocess
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 import ewccli.commands.hub.hub_backends as hub_backends
+from ewccli.commands.hub.hub_backends import get_hub_item_env_variable_value
 from ewccli.commands.hub.hub_backends import git_clone_item
+from ewccli.enums import Federee
 
 
 @pytest.fixture
@@ -205,3 +209,113 @@ def test_dry_run_skips_everything(local_repo, tmp_path):
     assert rc == 0
     assert "Dry run" in msg
     assert not (out / "itemrepo").exists()
+
+
+#############################################################
+# Dynamic hub environment lookup (BUG-01)
+#############################################################
+
+
+def _env_map():
+    """Fresh map: the lookup helper mutates the map passed to it."""
+    return {
+        "os_network_name": {Federee.ECMWF.value: "", Federee.EUMETSAT.value: "private"},
+        "os_subnet_name": {
+            Federee.ECMWF.value: "",
+            Federee.EUMETSAT.value: "private-subnet",
+        },
+    }
+
+
+def _fake_openstack_api(networks, subnets=None):
+    api = MagicMock()
+    api.network.networks.return_value = iter(networks)
+    api.network.subnets.side_effect = lambda network_id: iter(
+        (subnets or {}).get(network_id, [])
+    )
+    return api
+
+
+def test_hub_env_network_match_returns_dynamic_name():
+    api = _fake_openstack_api(
+        [
+            SimpleNamespace(name="public", id="pub-id"),
+            SimpleNamespace(name="PRIVATE-net", id="private-id"),
+        ]
+    )
+
+    value = get_hub_item_env_variable_value(
+        _env_map(),
+        Federee.ECMWF.value,
+        "tenant",
+        "os_network_name",
+        api,
+    )
+
+    assert value == "PRIVATE-net"
+
+
+def test_hub_env_network_without_match_raises():
+    api = _fake_openstack_api([SimpleNamespace(name="public", id="pub-id")])
+
+    with pytest.raises(ValueError, match="No network containing 'private' found"):
+        get_hub_item_env_variable_value(
+            _env_map(),
+            Federee.ECMWF.value,
+            "tenant",
+            "os_network_name",
+            api,
+        )
+
+
+def test_hub_env_network_without_openstack_api_uses_default():
+    value = get_hub_item_env_variable_value(
+        _env_map(), Federee.ECMWF.value, "tenant", "os_network_name"
+    )
+
+    assert value == "private"
+
+
+def test_hub_env_subnet_match_returns_dynamic_name():
+    api = _fake_openstack_api(
+        [
+            SimpleNamespace(name="public", id="pub-id"),
+            SimpleNamespace(name="private", id="private-id"),
+        ],
+        {"private-id": [SimpleNamespace(name="private-subnet-1")]},
+    )
+
+    value = get_hub_item_env_variable_value(
+        _env_map(),
+        Federee.ECMWF.value,
+        "tenant",
+        "os_subnet_name",
+        api,
+    )
+
+    assert value == "private-subnet-1"
+    api.network.subnets.assert_called_once_with(network_id="private-id")
+
+
+def test_hub_env_subnet_without_match_raises():
+    api = _fake_openstack_api(
+        [SimpleNamespace(name="private", id="private-id")],
+        {"private-id": []},
+    )
+
+    with pytest.raises(ValueError, match="No subnet found for network"):
+        get_hub_item_env_variable_value(
+            _env_map(),
+            Federee.ECMWF.value,
+            "tenant",
+            "os_subnet_name",
+            api,
+        )
+
+
+def test_hub_env_subnet_without_openstack_api_uses_default():
+    value = get_hub_item_env_variable_value(
+        _env_map(), Federee.ECMWF.value, "tenant", "os_subnet_name"
+    )
+
+    assert value == "private-subnet"

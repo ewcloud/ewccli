@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from openstack import exceptions as os_exceptions
 
 from ewccli.tests.ewccli_base_test import SecurityGroup
 from ewccli.tests.ewccli_base_test import ServerInfo
@@ -799,6 +800,51 @@ def test_pre_deploy_server_setup_invalid_inputs(conn):
 
     assert code == 1
     assert "not valid" in msg
+
+
+def test_pre_deploy_server_setup_handles_openstack_sdk_error(conn):
+    backend = MagicMock()
+    backend.check_server_inputs.side_effect = os_exceptions.SDKException("boom")
+
+    server_inputs = {
+        "root_volume": 30,
+        "keypair_name": "mykey",
+        "is_gpu": False,
+        "image_name": None,
+        "flavour_name": None,
+        "security_groups": (),
+        "networks": ("private",),
+    }
+
+    with (
+        patch(
+            "ewccli.commands.commons_infra.check_ssh_keys_exist", return_value=True
+        ),
+        patch(
+            "ewccli.commands.commons_infra.resolve_image_and_flavor",
+            return_value=(
+                0,
+                "ok",
+                {
+                    "image_name": "Ubuntu-22.04",
+                    "normalized_image_name": "Ubuntu-22.04",
+                    "flavour_name": "m1.small",
+                },
+            ),
+        ),
+    ):
+        code, msg, _ = pre_deploy_server_setup(
+            openstack_backend=backend,
+            openstack_api=conn,
+            federee="EUMETSAT",
+            region="WAW3-1",
+            server_inputs=server_inputs,
+            ssh_public_key_path="/tmp/id.pub",
+            ssh_private_key_path="/tmp/id",
+        )
+
+    assert code == 1
+    assert "Could not check inputs from Openstack due to boom" in msg
 
 
 def test_identify_server_reconfiguration_existing_server(conn):

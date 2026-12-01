@@ -22,6 +22,7 @@ from rich import box
 
 from click import ClickException
 from openstack import connection
+from openstack import exceptions as os_exceptions
 
 from ewccli.backends.openstack.backend_ostack import OpenstackBackend
 from ewccli.enums import Federee
@@ -1310,7 +1311,7 @@ def pre_deploy_server_setup(  # noqa: C901, CCR001, CFQ004, CFQ001, CFQ002
                 f" are not valid: {message}. Please check the input parameters and try again.",
                 outputs,
             )
-    except Exception as e:
+    except os_exceptions.SDKException as e:
         return (
             1,
             f"[Pre deploy server setup] Could not check inputs from Openstack due to {e}",

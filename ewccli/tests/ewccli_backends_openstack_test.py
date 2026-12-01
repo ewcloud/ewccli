@@ -13,8 +13,10 @@ from unittest.mock import ANY
 
 import openstack
 
+import ewccli.backends.openstack.backend_ostack as backend_module
 from ewccli.backends.openstack.backend_ostack import OpenstackBackend
 from ewccli.backends.openstack.backend_ostack import ExtraVolumesResult
+from ewccli.enums import Federee
 
 
 @pytest.fixture
@@ -408,3 +410,177 @@ def test_ssh_key_comment_ignored(tmp_path, backend):
     )
 
     assert result is True
+
+
+#############################################################
+# Hardened OpenStack operations (BUG-02)
+#############################################################
+
+
+def test_delete_server_waits_with_bounded_timeout(backend, monkeypatch):
+    conn = MagicMock()
+    server = SimpleNamespace(
+        name="vm1", id="server-id", metadata={"deployed": "ewccli"}
+    )
+    conn.get_server.return_value = server
+    monkeypatch.setattr(
+        backend_module.time,
+        "sleep",
+        lambda *_: pytest.fail("delete_server must not use a fixed sleep"),
+    )
+
+    result, message = backend.delete_server(conn, "vm1", wait_time_s=42)
+
+    assert result.success is True
+    assert "deleted successfully" in message
+    conn.compute.delete_server.assert_called_once_with(server)
+    conn.compute.wait_for_delete.assert_called_once_with(server, wait=42)
+
+
+def test_delete_server_reports_timeout(backend):
+    conn = MagicMock()
+    conn.get_server.return_value = SimpleNamespace(
+        name="vm1", id="server-id", metadata={"deployed": "ewccli"}
+    )
+    conn.compute.wait_for_delete.side_effect = openstack.exceptions.ResourceTimeout(
+        "timeout"
+    )
+
+    result, message = backend.delete_server(conn, "vm1")
+
+    assert result.success is False
+    assert result.failures == 1
+    assert "ResourceTimeout/delete (vm1)" in message
+
+
+def test_remove_external_ip_without_port_returns_error(backend):
+    conn = MagicMock()
+    conn.network.ports.return_value = []
+
+    result, message = backend.remove_external_ip(
+        conn, make_server(), external_ip="1.2.3.4"
+    )
+
+    assert result.success is False
+    assert "No port found" in message
+    conn.network.update_ip.assert_not_called()
+
+
+def test_remove_external_ip_without_matching_fip_returns_error(backend):
+    conn = MagicMock()
+    conn.network.ports.return_value = [make_port("port-id", "network-id")]
+    conn.network.ips.return_value = [
+        make_fip("fip-id", "9.9.9.9", "ext-id", port_id="port-id")
+    ]
+
+    result, message = backend.remove_external_ip(
+        conn, make_server(), external_ip="1.2.3.4"
+    )
+
+    assert result.success is False
+    assert "No floating IP (1.2.3.4)" in message
+    conn.network.update_ip.assert_not_called()
+    conn.network.delete_ip.assert_not_called()
+
+
+def test_get_server_port_rejects_unknown_network(backend):
+    conn = MagicMock()
+    conn.network.find_network.return_value = None
+    conn.network.ports.return_value = [make_port("port-id", "network-id")]
+
+    with pytest.raises(openstack.exceptions.NotFoundException, match="private"):
+        backend._get_server_port(conn, make_server(), "private")
+
+
+def test_get_server_port_rejects_port_on_other_network(backend):
+    conn = MagicMock()
+    conn.network.find_network.return_value = make_network("private", "private-id")
+    conn.network.ports.return_value = [make_port("port-id", "other-id")]
+
+    with pytest.raises(openstack.exceptions.NotFoundException, match="No port"):
+        backend._get_server_port(conn, make_server(), "private")
+
+
+def test_add_external_ip_without_private_network_returns_error(backend, monkeypatch):
+    monkeypatch.setattr(
+        backend,
+        "list_networks",
+        lambda conn: iter([make_network("public", "public-id")]),
+    )
+    conn = MagicMock()
+    server = make_server(addresses={"public": [{"addr": "10.0.0.5"}]})
+
+    result, message, ip = backend.add_external_ip(conn, server, Federee.ECMWF.value)
+
+    assert result.success is False
+    assert "No network matching 'private'" in message
+    assert ip is None
+    conn.network.create_ip.assert_not_called()
+
+
+def test_unknown_flavour_lists_available_flavours_in_message(backend):
+    conn = MagicMock()
+    conn.compute.find_image.return_value = SimpleNamespace(name="Ubuntu")
+    conn.compute.find_flavor.return_value = None
+    conn.compute.flavors.return_value = [
+        SimpleNamespace(name="m1.tiny", id="1", vcpus=1, ram=1024)
+    ]
+
+    valid, message = backend.check_server_inputs(
+        conn=conn,
+        federee=Federee.EUMETSAT.value,
+        region="WAW3-1",
+        image_name="Ubuntu",
+        flavour_name="missing-flavour",
+    )
+
+    assert valid is False
+    assert "Unknown flavour (missing-flavour)" in message
+    assert "m1.tiny" in message
+    assert "debug logs" not in message
+
+
+def test_get_project_id_handles_sdk_exception(backend):
+    class BrokenConnection:
+        @property
+        def current_project_id(self):
+            raise openstack.exceptions.SDKException("auth failed")
+
+        authenticator = None
+
+    assert backend.get_project_id(BrokenConnection()) is None
+
+
+#############################################################
+# Keypair helper API (BUG-03)
+#############################################################
+
+
+def test_ssh_key_matches_openstack_can_be_called_on_class(tmp_path):
+    """The helper is a static method and needs no backend instance."""
+    key = "ssh-rsa AAAATESTKEY user@test"
+    pub_file = tmp_path / "id_rsa.pub"
+    pub_file.write_text(key)
+
+    result = OpenstackBackend.ssh_key_matches_openstack(
+        public_key_path=str(pub_file),
+        keypair=SimpleNamespace(public_key=key),
+    )
+
+    assert result is True
+
+
+def test_create_keypair_reuses_matching_existing_key(backend, tmp_path):
+    """create_keypair must pass the file path, not the connection, as self."""
+    key = "ssh-rsa AAAATESTKEY user@test"
+    pub_file = tmp_path / "id_rsa.pub"
+    pub_file.write_text(key + "\n")
+
+    conn = MagicMock()
+    conn.compute.find_keypair.return_value = SimpleNamespace(public_key=key)
+
+    result, message = backend.create_keypair(conn, "mykey", str(pub_file))
+
+    assert result.success is True
+    assert "already exists" in message
+    conn.compute.create_keypair.assert_not_called()

@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import sys
 import os
 import time
 from typing import Optional
@@ -241,7 +240,7 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
                 style="green",
             )
         )
-        sys.exit(0)
+        return
 
     try:
         # Step 1: Authenticate and initialize the OpenStack connection
@@ -297,15 +296,9 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
 
     # If missing the mapping in the configuration is missing, so configuration file needs to be checked.
     if not username:
-        console.print(
-            Panel(
-                f"[Ansible Item] username for {normalized_image_name} could not be identified.",
-                title="Error",
-                style="red",
-            )
+        raise ClickException(
+            f"[Ansible Item] username for {normalized_image_name} could not be identified."
         )
-        # Exit with a non-zero status
-        sys.exit(1)
 
     if os_status_code != 0:
         raise ClickException(os_message)
