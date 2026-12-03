@@ -1070,7 +1070,6 @@ class OpenstackBackend:
         conn: openstack.connection.Connection,
         server_name: str,
         force: bool = False,
-        wait_time_s: int = 600,
         dry_run: bool = False,
         server_info: Optional[Server] = None,
     ) -> Tuple[ServerResult, str]:
@@ -1078,9 +1077,9 @@ class OpenstackBackend:
 
         :param conn: The OpenStack connection
         :param server_name: The server name
-        :param server_info: Previously resolved server, reused for cleanup and deletion.
         :param force: if enabled, also machine not created with the CLI will be deleted.
-        :param wait_time_s: The maximum period to wait (for creation or deletion).
+        :param dry_run: if enabled, nothing is deleted.
+        :parame server_info: Previously resolved server, reused for cleanup and delete.
         :returns: False on failure
         """
         if dry_run:

@@ -625,7 +625,8 @@ def delete_cmd(
         )
         return
 
-    if (server_info.get("metadata") or {}).get("deployed") != "ewccli" and not opts.force:
+    is_ewccli_managed = (server_info.get("metadata") or {}).get("deployed") == "ewccli"
+    if not is_ewccli_managed and not opts.force:
         _LOGGER.warning(
             "The VM was not created with ewccli therefore is not deleted automatically with this command."
             " Use --force if you want to delete it anyway."
