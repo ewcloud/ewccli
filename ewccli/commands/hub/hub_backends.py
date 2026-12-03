@@ -227,7 +227,22 @@ def _checkout_ref(
     return 0, f"🔒 Checked out ref '{ref}' for repository '{repo_name}'."
 
 
-def git_clone_item(  # noqa: CCR001
+def _is_safe_git_ref(ref: Optional[str]) -> bool:
+    """Check that a catalogue ref cannot be misread by Git.
+
+    A leading dash would make Git parse the ref as a command-line option, and
+    a NUL byte cannot be passed as a process argument. A missing ref is safe,
+    since nothing is checked out in that case.
+
+    :param ref: Git ref (tag, branch or commit) taken from the catalogue.
+    :returns: True if the ref is missing or can be safely passed to Git.
+    """
+    if not ref:
+        return True
+    return not ref.startswith("-") and "\x00" not in ref
+
+
+def git_clone_item(
     source: str,
     repo_name: str,
     command_path: str,
@@ -254,7 +269,7 @@ def git_clone_item(  # noqa: CCR001
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
-    if ref and (ref.startswith("-") or "\x00" in ref):
+    if not _is_safe_git_ref(ref):
         return 1, "Invalid Git ref: expected a tag, branch or commit."
 
     _LOGGER.info("Git clone item...")
@@ -544,3 +559,4 @@ def run_ansible_playbook_item(  # noqa: CFQ002
         return ansible_return_code, "⚠️ Ansible execution failed. Check errors above."
 
     return 0, "Ansible run successfully"
+

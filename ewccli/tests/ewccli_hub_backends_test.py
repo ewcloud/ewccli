@@ -280,3 +280,23 @@ def test_requirements_path_is_one_literal_argument(tmp_path, monkeypatch):
         "--force",
     ]
     assert not (tmp_path / "INJECTED").exists()
+
+
+@pytest.mark.parametrize(
+    "ref,expected",
+    [
+        (None, True),
+        ("", True),
+        ("1.0.0", True),
+        ("v2.3.1", True),
+        ("feature/some-branch", True),
+        ("0123456789abcdef0123456789abcdef01234567", True),
+        ("-1.0.0", False),
+        ("--output=INJECTED", False),
+        ("1.0\x00.0", False),
+    ],
+)
+def test_is_safe_git_ref(ref, expected):
+    """Missing refs are safe; refs starting with a dash or containing NUL are not."""
+    assert hub_backends._is_safe_git_ref(ref) is expected
+
