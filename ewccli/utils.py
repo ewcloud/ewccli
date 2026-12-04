@@ -30,16 +30,19 @@ def generate_random_id(length: int = 10) -> str:
     return f"{date_part}-{random_part}"
 
 
-def run_command_from_host(  # noqa: CFQ002
+def run_command_from_host(
     description: str,
     command: List[str],
     timeout: Optional[int] = None,
     cwd: Optional[str] = None,
     env: Optional[dict[str, str]] = None,
     dry_run: bool = False,
-    shell: bool = True,
 ) -> Tuple[int, str]:
-    """Run a command; use shell=False with an argument list for untrusted inputs."""
+    """Run a command from an argument list, without a shell.
+
+    :returns: Tuple of (return code, message). A missing executable yields
+        exit code 127.
+    """
     _LOGGER.debug(
         '"%s" -> exec command "%s" with timeout %s', description, command, timeout
     )
@@ -47,26 +50,32 @@ def run_command_from_host(  # noqa: CFQ002
     if dry_run:
         return 0, "Dry run. No actions."
 
+    return_code = 0
+    message = ""
     try:
         result = subprocess.run(
             command,
             capture_output=True,
             text=True,  # The output is decoded to a string
-            shell=shell,
+            shell=False,
             check=True,  # raise CalledProcessError if non-zero exit code
             cwd=cwd,
             env=env,
         )
-        message = ""
+        return_code = result.returncode
         if result.stdout:
             message = f"📤 STDOUT:\n{result.stdout.strip()}"
-        return result.returncode, message
+    except subprocess.CalledProcessError as error:
+        return_code = error.returncode
+        if error.stderr:
+            message = f"📥 STDERR:\n{error.stderr.strip()}"
+    except FileNotFoundError as error:
+        # Direct execution raises this; a shell would have exited 127.
+        return_code = 127
+        detail = error.filename or (command[0] if command else "command")
+        message = f"📥 STDERR:\n{detail}: {error.strerror}"
 
-    except subprocess.CalledProcessError as e:
-        error_message = ""
-        if e.stderr:
-            error_message = f"📥 STDERR:\n{e.stderr.strip()}"
-        return e.returncode, error_message
+    return return_code, message
 
 
 def download_items(force: bool = False) -> None:

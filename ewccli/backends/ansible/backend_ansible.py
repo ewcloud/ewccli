@@ -153,7 +153,6 @@ class AnsibleBackend:
         return_code, message = run_command_from_host(
             description="Install ansible roles",
             command=command,
-            shell=False,
             timeout=None,
             # cwd=requirements_path,
             dry_run=dry_run,

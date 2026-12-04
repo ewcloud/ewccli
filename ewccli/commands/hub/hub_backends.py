@@ -180,7 +180,6 @@ def _clone_repository(
     return run_command_from_host(
         description="git clone repository",
         command=git_command,
-        shell=False,
         cwd=command_path,
         dry_run=dry_run,
     )
@@ -205,7 +204,6 @@ def _checkout_ref(
         command=git_command + ["fetch", "--tags", "--force", "origin"],
         cwd=command_path,
         dry_run=dry_run,
-        shell=False,
     )
     if return_code == 0:
         return_code, message = run_command_from_host(
@@ -213,7 +211,6 @@ def _checkout_ref(
             command=git_command + ["checkout", "--force", ref, "--"],
             cwd=command_path,
             dry_run=dry_run,
-            shell=False,
         )
 
     if return_code != 0:
