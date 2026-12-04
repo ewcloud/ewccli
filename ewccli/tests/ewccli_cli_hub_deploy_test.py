@@ -237,7 +237,9 @@ def test_deploy_dry_run_minimal(runner):
     assert result.exit_code == 0
 
 
-def test_deploy_ssh_flags_removed(runner, tmp_path, valid_private_key_pem, valid_public_key_openssh):
+def test_deploy_ssh_flags_removed(
+    runner, tmp_path, valid_private_key_pem, valid_public_key_openssh
+):
     """SSH key flags are login-only now (issue #188): hub deploy must reject them."""
     pub_key = tmp_path / "id_rsa.pub"
     priv_key = tmp_path / "id_rsa"
@@ -353,3 +355,100 @@ def test_validate_item_rejects_compatible_but_not_deployable():
         _validate_item(ctx, None, "item")
 
     assert "not deployable" in str(exc.value)
+
+
+# -----------------------------
+# Catalogue inputSpec type declarations (issue #229)
+# -----------------------------
+def _write_catalog(tmp_path, type_declaration):
+    catalog = tmp_path / "bad-items.yaml"
+    catalog.write_text(
+        f"""
+spec:
+  items:
+    typed-item:
+      version: "1.0.0"
+      sources:
+        - https://github.com/ewcloud/ssh-bastion-flavour
+      annotations:
+        others: EWCCLI-compatible
+        technology: Ansible Playbook
+      values:
+        inputSpec:
+          - name: a
+            type: {type_declaration}
+      ewccli: {{}}
+"""
+    )
+    return catalog
+
+
+@pytest.mark.parametrize(
+    "type_declaration,expected",
+    [
+        (
+            "\"__import__('pathlib').Path('{marker}').touch() or str\"",
+            "is not a supported type",
+        ),
+        ("Lisst[int]", "does not take type parameters"),
+        ("Set[int]", "does not take type parameters"),
+    ],
+)
+def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
+    runner, tmp_path, type_declaration, expected
+):
+    """Step 3 of the issue reproduction: a bad type stops the deploy before cloning,
+    connecting to OpenStack or creating a server, and nothing in it is executed."""
+    marker = tmp_path / "executed"
+    catalog = _write_catalog(tmp_path, type_declaration.format(marker=marker))
+
+    with (
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as m_openstack,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as m_create,
+    ):
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--item-inputs",
+                "a=x",
+            ],
+            # Wide terminal so rich does not wrap the error panel mid-sentence.
+            env={"COLUMNS": "500"},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "Invalid catalogue entry for item 'typed-item'" in result.output
+    assert "input 'a'" in result.output
+    assert expected in result.output
+    assert "Supported inputSpec types" in result.output
+    assert not marker.exists()
+    m_clone.assert_not_called()
+    m_openstack.assert_not_called()
+    m_create.assert_not_called()
+
+
+def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
+    catalog = _write_catalog(tmp_path, "Optional[List[str]]")
+
+    with patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone:
+        m_clone.return_value = (0, "")
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--dry-run",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    m_clone.assert_called_once()

@@ -1,0 +1,151 @@
+#!/usr/bin/env python
+#
+# Package Name: ewccli
+# License: GPL-3.0-or-later
+# Copyright (c) 2026 EUMETSAT, ECMWF for European Weather Cloud
+# See the LICENSE file for more details
+
+
+"""Tests for parsing catalogue inputSpec type declarations (issue #229)."""
+
+from typing import Any, Optional, Union
+
+import pytest
+from pydantic import create_model
+
+from ewccli.commands.hub.hub_catalog_types import (
+    MAX_TYPE_DECLARATION_LENGTH,
+    CatalogTypeError,
+    parse_catalog_type,
+    parse_input_spec_types,
+)
+
+
+@pytest.mark.parametrize(
+    "type_expr,expected",
+    [
+        ("str", str),
+        ("int", int),
+        ("float", float),
+        ("bool", bool),
+        ("Any", Any),
+        ("list", list),
+        ("dict", dict),
+        (" str ", str),
+        ("List[str]", list[str]),
+        ("list[int]", list[int]),
+        ("Dict[str, int]", dict[str, int]),
+        ("dict[str, List[str]]", dict[str, list[str]]),
+        ("Optional[List[str]]", Optional[list[str]]),
+        ("Optional[Any]", Optional[Any]),
+        ("Union[str, int]", Union[str, int]),
+        ("Union[str, int, None]", Optional[Union[str, int]]),
+        ("str | None", Optional[str]),
+        ("str | int | None", Optional[Union[str, int]]),
+    ],
+)
+def test_supported_declarations(type_expr, expected):
+    assert parse_catalog_type(type_expr) == expected
+    # Every supported declaration must also be usable as a pydantic field.
+    create_model("Probe", foo=(parse_catalog_type(type_expr), ...))
+
+
+@pytest.mark.parametrize(
+    "type_expr",
+    [
+        # Dropped from the allowlist: not producible from YAML input, or misleading.
+        "bytes",
+        "set",
+        "Set[int]",
+        "frozenset",
+        "FrozenSet[str]",
+        "tuple",
+        "Tuple[int, str]",
+        "Tuple[int, ...]",
+        "List[...]",
+        "Dict[List[int], str]",
+        "Dict[int, str]",
+        # Unsupported typing constructs and spellings.
+        "Literal['a', 'b']",
+        "Annotated[str, 'x']",
+        "typing.List[str]",
+        "None",
+        "Optional[None]",
+        # Wrong number of type parameters.
+        "List[int, str]",
+        "Dict[str]",
+        "Optional[int, str]",
+        "Union[str]",
+        "str[int]",
+        # Not a type at all.
+        "'str'",
+        "List['str']",
+        "str & int",
+        "1",
+        "List[",
+        "",
+        "   ",
+    ],
+)
+def test_unsupported_declarations_are_rejected(type_expr):
+    with pytest.raises(CatalogTypeError):
+        parse_catalog_type(type_expr)
+
+
+@pytest.mark.parametrize("type_expr", [None, 5, ["str"], {"str": 1}])
+def test_non_string_declarations_are_rejected(type_expr):
+    with pytest.raises(CatalogTypeError, match="non-empty string"):
+        parse_catalog_type(type_expr)
+
+
+def test_overlong_declaration_is_rejected_before_parsing():
+    nested = "Optional[" * 2000 + "str" + "]" * 2000
+    with pytest.raises(CatalogTypeError, match=str(MAX_TYPE_DECLARATION_LENGTH)):
+        parse_catalog_type(nested)
+
+
+def test_injection_is_never_executed(tmp_path):
+    marker = tmp_path / "executed"
+    payload = f"__import__('pathlib').Path({str(marker)!r}).touch() or str"
+    with pytest.raises(CatalogTypeError):
+        parse_catalog_type(payload)
+    assert not marker.exists()
+
+
+def test_input_spec_maps_names_to_types():
+    spec = [
+        {"name": "a", "type": "str"},
+        {"name": "b", "type": "Optional[List[str]]", "default": None},
+    ]
+    assert parse_input_spec_types(spec) == {"a": str, "b": Optional[list[str]]}
+
+
+@pytest.mark.parametrize("spec", [None, []])
+def test_empty_input_spec(spec):
+    assert parse_input_spec_types(spec) == {}
+
+
+@pytest.mark.parametrize(
+    "spec,message",
+    [
+        ([{"name": "foo"}], "input 'foo' has no 'type'"),
+        ([{"type": "str"}], "inputSpec entry #1 has no valid 'name'"),
+        ([{"name": "a", "type": "str"}, "oops"], "inputSpec entry #2"),
+        ({"name": "foo", "type": "str"}, "inputSpec must be a list"),
+        (
+            [{"name": "foo", "type": "Set[int]"}],
+            "input 'foo' declares type 'Set\\[int\\]'",
+        ),
+    ],
+)
+def test_input_spec_errors_name_the_entry(spec, message):
+    with pytest.raises(CatalogTypeError, match=message):
+        parse_input_spec_types(spec)
+
+
+def test_echoed_declaration_is_truncated():
+    declaration = "Unknown" + "x" * 150
+    with pytest.raises(CatalogTypeError) as error:
+        parse_input_spec_types([{"name": "foo", "type": declaration}])
+    assert declaration not in str(error.value)
+    assert "..." in str(error.value)

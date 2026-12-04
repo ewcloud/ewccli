@@ -261,7 +261,7 @@ Attributes of particular interest during Item development and testing include:
 - `sources`, which can be:
     - Public GIT repository URI
     - Absolute path to a local directory with the Item. The path needs to point to an existing non-empty directory
-- `values.inputSpec` is the list of inputs you want the user to be able to provide. Any input without default values is treated as required; users can set them when prompted during deployment, or by passing the `--item-inputs` arg as part of the deploy command.
+- `values.inputSpec` is the list of inputs you want the user to be able to provide. Any input without default values is treated as required; users can set them when prompted during deployment, or by passing the `--item-inputs` arg as part of the deploy command. Every entry needs a `name` and a `type`; see [Item input types](#item-input-types).
 - `values.osImageName`, which can be:
     - The full name of one of the OpenStack image listed on the [EWC Knowledge Base](https://confluence.ecmwf.int/x/pU2xG)
     - The short name of the the OpenStack image; the EWCCLI will auto-resolve to the latest available minor version for the specified operative system
@@ -270,6 +270,24 @@ Attributes of particular interest during Item development and testing include:
 - `values.pathToMainFile` is the relative path to your directory or repository
 - `values.pathToRequirementsFile` is the relative path to your directory or repository
 
+
+### Item input types
+The `type` of each `values.inputSpec` entry declares what values the input accepts. The EWCCLI checks every input value against it (user-provided values and catalogue defaults alike) before deploying.
+
+Type declarations are parsed, never executed, and only the following are supported:
+
+| Declaration | Accepts |
+|-------------|---------|
+| `str`, `int`, `float`, `bool` | A single value of that type |
+| `Any` | Any value (no check) |
+| `List[T]` or `list[T]` | A list whose elements are `T` (`list` alone: any list) |
+| `Dict[str, T]` or `dict[str, T]` | A mapping from strings to `T` (`dict` alone: any mapping) |
+| `Optional[T]` | `T` or `null` |
+| `Union[T1, T2, ...]` or `T1 \| T2` | Any of the listed types (`None` may be one of them) |
+
+`T` can be any supported declaration, e.g. `Optional[List[str]]` or `Dict[str, List[int]]`. Dictionary keys must be `str`. Declarations are limited to 200 characters.
+
+Anything else, such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name, is a catalogue error. `ewc hub deploy` then stops before cloning the Item or creating any resource, and names the Item and the offending input. An entry without a `type` is a catalogue error too.
 
 ### Running a test
 Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed:

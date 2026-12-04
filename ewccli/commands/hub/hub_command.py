@@ -8,11 +8,9 @@
 
 """CLI EWC Hub: EWC Hub interaction."""
 
-import ast
 import os
 import sys
 import yaml
-import typing
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 import rich_click as click
@@ -27,6 +25,9 @@ from ewccli.commands.hub.hub_utils import verify_item_is_deployable
 from ewccli.commands.hub.hub_utils import extract_annotations
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
 from ewccli.commands.hub.hub_utils import classify_source
+from ewccli.commands.hub.hub_catalog_types import CatalogTypeError
+from ewccli.commands.hub.hub_catalog_types import SUPPORTED_TYPES_HINT
+from ewccli.commands.hub.hub_catalog_types import parse_input_spec_types
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
@@ -166,86 +167,38 @@ def check_missing_required_inputs(
     return missing_keys
 
 
-_CATALOG_TYPES: Dict[str, Any] = {
-    "str": str,
-    "int": int,
-    "float": float,
-    "bool": bool,
-    "bytes": bytes,
-    "list": list,
-    "dict": dict,
-    "tuple": tuple,
-    "set": set,
-    "frozenset": frozenset,
-    "Any": Any,
-    "List": typing.List,
-    "Dict": typing.Dict,
-    "Tuple": typing.Tuple,
-    "Set": typing.Set,
-    "FrozenSet": typing.FrozenSet,
-    "Optional": typing.Optional,
-    "Union": typing.Union,
-}
-_CATALOG_GENERICS = {
-    "list",
-    "dict",
-    "tuple",
-    "set",
-    "frozenset",
-    "List",
-    "Dict",
-    "Tuple",
-    "Set",
-    "FrozenSet",
-    "Optional",
-    "Union",
-}
+def check_item_input_spec(
+    item: str, input_spec: object, path_to_catalog: Optional[Path]
+) -> None:
+    """Fail early when an item declares input types the CLI cannot validate safely.
 
-
-def _parse_catalog_type(type_expr: str) -> Any:  # noqa: CCR001, CFQ004
-    """Resolve a type declaration without executing catalog code.
-
-    Only named types, generic parameters and unions are accepted. Quoted
-    forward references are excluded because Pydantic can evaluate them.
+    :raises ClickException: naming the item, the catalogue and the invalid entry.
     """
-
-    def resolve(node: ast.AST) -> Any:  # noqa: CCR001, CFQ004
-        if isinstance(node, ast.Name) and node.id in _CATALOG_TYPES:
-            return _CATALOG_TYPES[node.id]
-        if isinstance(node, ast.Constant) and node.value is None:
-            return type(None)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-            return typing.Union[resolve(node.left), resolve(node.right)]
-        if (
-            isinstance(node, ast.Subscript)
-            and isinstance(node.value, ast.Name)
-            and node.value.id in _CATALOG_GENERICS
-        ):
-            nodes = (
-                node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            )
-            args = tuple(
-                (
-                    Ellipsis
-                    if isinstance(arg, ast.Constant) and arg.value is Ellipsis
-                    else resolve(arg)
-                )
-                for arg in nodes
-            )
-            return _CATALOG_TYPES[node.value.id][args[0] if len(args) == 1 else args]
-        raise ValueError("Unsupported catalog type declaration")
-
-    if not isinstance(type_expr, str):
-        raise ValueError("Catalog types must be strings")
-    return resolve(ast.parse(type_expr.strip(), mode="eval").body)
+    try:
+        parse_input_spec_types(input_spec)
+    except CatalogTypeError as error:
+        raise ClickException(
+            f"❌ Invalid catalogue entry for item '{item}' in {path_to_catalog}: {error}.\n"
+            f"{SUPPORTED_TYPES_HINT}"
+        ) from None
 
 
-def validate_item_input_types(  # noqa: CCR001, CFQ004
-    parsed_inputs: Optional[Dict[str, str]],
-    item_info_input_spec: Optional[List[Dict[str, str]]],
+def _format_input_errors(error: ValidationError, expected_types: Dict[str, str]) -> str:
+    """Describe each invalid input together with its declared type."""
+    error_lines = []
+    for err in error.errors():
+        loc = ".".join(str(x) for x in err["loc"])
+        expected_type = expected_types.get(str(err["loc"][0]), "Unknown")
+        error_lines.append(f"{loc}: {err['msg']} (expected type: {expected_type})")
+    return "Invalid input types:\n  " + "\n  ".join(error_lines)
+
+
+def validate_item_input_types(
+    parsed_inputs: Optional[Dict[str, Any]],
+    item_info_input_spec: Optional[List[Dict[str, Any]]],
 ) -> str:
     """
-    Validate parsed_inputs against a schema using Pydantic.
+    Validate parsed_inputs against the types declared in the catalogue, using Pydantic.
 
     schema example:
     [
@@ -257,46 +210,27 @@ def validate_item_input_types(  # noqa: CCR001, CFQ004
 
     Returns:
         "" if all inputs are valid, otherwise a string describing invalid inputs.
+
+    Raises:
+        CatalogTypeError: if the schema itself declares an invalid or unsupported type.
     """
     if not item_info_input_spec or not parsed_inputs:
         return ""
 
-    # Build a dict of pydantic fields: { field_name: (python_type, required) }
-    fields = {}
-    expected_types_map = {}  # Keep original type strings for error messages
-
-    for entry in item_info_input_spec:
-        name = entry["name"]
-        type_expr = entry["type"]
-        expected_types_map[name] = type_expr  # Save for later display
-
-        try:
-            py_type = _parse_catalog_type(type_expr)
-        except (ValueError, TypeError, SyntaxError, RecursionError):
-            return f"Invalid catalog type for {name}: {type_expr}"
-
-        fields[name] = (py_type, ...)  # ... = required field
-
-    # Create a dynamic Pydantic model
-    try:
-        dinamic_inputs = create_model("DynamicInputs", **fields)
-    except (TypeError, ValueError):
-        return "Invalid catalog input type schema"
+    input_types = parse_input_spec_types(item_info_input_spec)
+    fields: Dict[str, Any] = {
+        name: (py_type, ...) for name, py_type in input_types.items()
+    }
+    dynamic_inputs = create_model("DynamicInputs", **fields)
 
     try:
-        dinamic_inputs(**parsed_inputs)
-        return ""
-
-    except ValidationError as e:
-        # Build detailed error messages including expected type
-        error_lines = []
-        for err in e.errors():
-            loc = ".".join(str(x) for x in err["loc"])
-            msg = err["msg"]
-            expected_type = expected_types_map.get(err["loc"][0], "Unknown")
-            error_lines.append(f"{loc}: {msg} (expected type: {expected_type})")
-
-        return "Invalid input types:\n  " + "\n  ".join(error_lines)
+        dynamic_inputs(**parsed_inputs)
+    except ValidationError as error:
+        expected_types = {
+            entry["name"]: str(entry["type"]) for entry in item_info_input_spec
+        }
+        return _format_input_errors(error, expected_types)
+    return ""
 
 
 def _is_chunk_separator(char: str, depth: int) -> bool:
@@ -577,6 +511,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     item_info_values = item_info.get(HubItemCLIKeys.VALUES.value, {})
     item_info_ewccli = item_info.get(HubItemCLIKeys.EWCCLI.value, {})
     item_info_input_spec = item_info_values.get(HubItemCLIKeys.INPUT_SPEC.value, [])
+    check_item_input_spec(item, item_info_input_spec, ctx.obj.get("path_to_catalog"))
 
     # Categorize items inputs from the item info in the catalog (Required and Default)
     required_item_inputs, default_item_inputs = categorize_item_inputs(
