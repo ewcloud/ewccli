@@ -238,9 +238,7 @@ def test_deploy_dry_run_minimal(runner):
     assert result.exit_code == 0
 
 
-def test_deploy_ssh_flags_removed(
-    runner, tmp_path, valid_private_key_pem, valid_public_key_openssh
-):
+def test_deploy_ssh_flags_removed(runner, tmp_path, valid_private_key_pem, valid_public_key_openssh):
     """SSH key flags are login-only now (issue #188): hub deploy must reject them."""
     pub_key = tmp_path / "id_rsa.pub"
     priv_key = tmp_path / "id_rsa"
