@@ -2,7 +2,7 @@
 #
 # Package Name: ewccli
 # License: GPL-3.0-or-later
-# Copyright (c) 2025 EUMETSAT, ECMWF for European Weather Cloud
+# Copyright (c) 2026 EUMETSAT, ECMWF for European Weather Cloud
 # See the LICENSE file for more details
 
 
