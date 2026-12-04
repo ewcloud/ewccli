@@ -167,9 +167,7 @@ def check_missing_required_inputs(
     return missing_keys
 
 
-def check_item_input_spec(
-    item: str, input_spec: object, path_to_catalog: Optional[Path]
-) -> None:
+def check_item_input_spec(item: str, input_spec: object, path_to_catalog: Path) -> None:
     """Fail early when an item declares input types the CLI cannot validate safely.
 
     :raises ClickException: naming the item, the catalogue and the invalid entry.

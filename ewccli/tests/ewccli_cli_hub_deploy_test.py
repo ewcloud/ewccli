@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from click.testing import CliRunner
 from unittest.mock import patch
 
@@ -423,7 +424,7 @@ def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
         )
 
     assert result.exit_code == 1, result.output
-    assert "Invalid catalogue entry for item 'typed-item'" in result.output
+    assert f"Invalid catalogue entry for item 'typed-item' in {catalog}" in result.output
     assert "input 'a'" in result.output
     assert expected in result.output
     assert "Supported inputSpec types" in result.output
@@ -484,3 +485,29 @@ def test_deploy_aborts_on_reserved_input_name_before_any_side_effect(runner, tmp
     m_clone.assert_not_called()
     m_openstack.assert_not_called()
     m_create.assert_not_called()
+
+
+def test_deploy_error_names_the_default_catalog(runner, tmp_path):
+    """Without --path-to-catalog the error names the downloaded catalogue file."""
+    catalog = yaml.safe_load(_write_catalog(tmp_path, "Set[int]").read_text())
+
+    with (
+        patch("ewccli.commands.hub.hub_command.download_items"),
+        patch(
+            "ewccli.commands.hub.hub_command.load_hub_items",
+            return_value=catalog["spec"]["items"],
+        ),
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+    ):
+        result = runner.invoke(
+            cli,
+            ["hub", "deploy", "typed-item", "--item-inputs", "a=x"],
+            env={"COLUMNS": "500", "EWC_CLI_PATH_TO_CATALOGUE": ""},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert (
+        f"for item 'typed-item' in {ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH}:"
+        in result.output
+    )
+    m_clone.assert_not_called()
