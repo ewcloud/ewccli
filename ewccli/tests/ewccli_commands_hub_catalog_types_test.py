@@ -11,11 +11,13 @@
 from typing import Any, Optional, Union
 
 import pytest
-from pydantic import create_model
+from pydantic import ValidationError, create_model
 
+from ewccli.commands.hub import hub_catalog_types
 from ewccli.commands.hub.hub_catalog_types import (
     MAX_TYPE_DECLARATION_LENGTH,
     CatalogTypeError,
+    build_input_model,
     parse_catalog_type,
     parse_input_spec_types,
 )
@@ -165,3 +167,28 @@ def test_echoed_declaration_is_truncated():
         parse_input_spec_types([{"name": "foo", "type": declaration}])
     assert declaration not in str(error.value)
     assert "..." in str(error.value)
+
+
+def test_build_input_model_requires_and_checks_every_input():
+    model = build_input_model(
+        [{"name": "a", "type": "int"}, {"name": "b", "type": "List[str]"}]
+    )
+    model(a=1, b=["x"])
+    with pytest.raises(ValidationError):
+        model(a=1)
+    with pytest.raises(ValidationError):
+        model(a=1, b=[[]])
+
+
+def test_build_input_model_names_the_field_when_building_fails(monkeypatch):
+    """If pydantic ever refuses a field, the catalogue error still names the input."""
+    real_create_model = hub_catalog_types.create_model
+
+    def refuse_b(model_name, **fields):
+        if "b" in fields:
+            raise TypeError("refused")
+        return real_create_model(model_name, **fields)
+
+    monkeypatch.setattr(hub_catalog_types, "create_model", refuse_b)
+    with pytest.raises(CatalogTypeError, match="input 'b' cannot be validated: refused"):
+        build_input_model([{"name": "a", "type": "int"}, {"name": "b", "type": "str"}])

@@ -17,7 +17,7 @@ import rich_click as click
 from rich.console import Console
 from rich.panel import Panel
 from click import ClickException, Context, Parameter
-from pydantic import ValidationError, create_model
+from pydantic import ValidationError
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import download_items
@@ -27,7 +27,7 @@ from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
 from ewccli.commands.hub.hub_utils import classify_source
 from ewccli.commands.hub.hub_catalog_types import CatalogTypeError
 from ewccli.commands.hub.hub_catalog_types import SUPPORTED_TYPES_HINT
-from ewccli.commands.hub.hub_catalog_types import parse_input_spec_types
+from ewccli.commands.hub.hub_catalog_types import build_input_model
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
@@ -173,7 +173,7 @@ def check_item_input_spec(item: str, input_spec: object, path_to_catalog: Path) 
     :raises ClickException: naming the item, the catalogue and the invalid entry.
     """
     try:
-        parse_input_spec_types(input_spec)
+        build_input_model(input_spec)
     except CatalogTypeError as error:
         raise ClickException(
             f"❌ Invalid catalogue entry for item '{item}' in {path_to_catalog}: {error}.\n"
@@ -210,16 +210,12 @@ def validate_item_input_types(
         "" if all inputs are valid, otherwise a string describing invalid inputs.
 
     Raises:
-        CatalogTypeError: if the schema itself declares an invalid or unsupported type.
+        CatalogTypeError: if the schema itself is invalid, e.g. declares an unsupported type.
     """
     if not item_info_input_spec or not parsed_inputs:
         return ""
 
-    input_types = parse_input_spec_types(item_info_input_spec)
-    fields: Dict[str, Any] = {
-        name: (py_type, ...) for name, py_type in input_types.items()
-    }
-    dynamic_inputs = create_model("DynamicInputs", **fields)
+    dynamic_inputs = build_input_model(item_info_input_spec)
 
     try:
         dynamic_inputs(**parsed_inputs)

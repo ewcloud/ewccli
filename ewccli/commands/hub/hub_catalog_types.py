@@ -16,9 +16,9 @@ import ast
 import operator
 from types import GenericAlias
 from functools import reduce
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Type
 
-from pydantic import BaseModel
+from pydantic import BaseModel, create_model
 
 # Longest type declaration accepted. Real declarations are short; the cap also keeps
 # ``ast.parse`` away from pathological nesting.
@@ -227,3 +227,28 @@ def parse_input_spec_types(input_spec: object) -> Dict[str, Any]:
         name = _entry_name(entry, position)
         input_types[name] = _entry_type(entry, name)
     return input_types
+
+
+def _check_field(name: str, field: Any) -> None:
+    """Raise, naming the input, if pydantic cannot build a field for it."""
+    try:
+        create_model("InputProbe", **{name: field})
+    except (TypeError, ValueError) as error:
+        raise CatalogTypeError(
+            f"input '{shorten(name)}' cannot be validated: {shorten(str(error))}"
+        ) from None
+
+
+def build_input_model(input_spec: object) -> Type[BaseModel]:
+    """Build the pydantic model that validates the inputs declared in ``inputSpec``.
+
+    Every input is a required field of the declared type.
+
+    :raises CatalogTypeError: naming the first entry that is invalid or cannot be built.
+    """
+    fields: Dict[str, Any] = {}
+    for name, py_type in parse_input_spec_types(input_spec).items():
+        fields[name] = (py_type, ...)
+        _check_field(name, fields[name])
+    model: Type[BaseModel] = create_model("DynamicInputs", **fields)
+    return model
