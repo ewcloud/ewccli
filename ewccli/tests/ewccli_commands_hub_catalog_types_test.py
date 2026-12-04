@@ -143,6 +143,22 @@ def test_input_spec_errors_name_the_entry(spec, message):
         parse_input_spec_types(spec)
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["model_config", "model_dump", "model_anything", "_private", "__init__", "json"],
+)
+def test_reserved_input_names_are_rejected(name):
+    """Names pydantic cannot validate as fields must be catalogue errors, not crashes."""
+    with pytest.raises(CatalogTypeError, match="is reserved"):
+        parse_input_spec_types([{"name": name, "type": "str"}])
+
+
+@pytest.mark.parametrize("name", ["model", "my_model_config", "port", "dns_name"])
+def test_ordinary_input_names_are_accepted(name):
+    assert parse_input_spec_types([{"name": name, "type": "int"}]) == {name: int}
+    create_model("Probe", **{name: (int, ...)})
+
+
 def test_echoed_declaration_is_truncated():
     declaration = "Unknown" + "x" * 150
     with pytest.raises(CatalogTypeError) as error:

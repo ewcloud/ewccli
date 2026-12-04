@@ -465,3 +465,10 @@ def test_missing_type_is_a_catalog_error_not_a_key_error():
     """Regression: a missing 'type' key used to raise a bare KeyError."""
     with pytest.raises(CatalogTypeError, match="input 'foo' has no 'type'"):
         validate_item_input_types({"foo": "x"}, [{"name": "foo"}])
+
+
+@pytest.mark.parametrize("name", ["model_config", "model_dump", "_port"])
+def test_reserved_input_name_is_a_catalog_error_not_a_crash(name):
+    """Regression: these names crashed create_model or were never validated."""
+    with pytest.raises(CatalogTypeError, match="is reserved"):
+        validate_item_input_types({name: "x"}, [{"name": name, "type": "int"}])

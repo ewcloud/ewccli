@@ -360,7 +360,7 @@ def test_validate_item_rejects_compatible_but_not_deployable():
 # -----------------------------
 # Catalogue inputSpec type declarations (issue #229)
 # -----------------------------
-def _write_catalog(tmp_path, type_declaration):
+def _write_catalog(tmp_path, type_declaration, input_name="a"):
     catalog = tmp_path / "bad-items.yaml"
     catalog.write_text(
         f"""
@@ -375,7 +375,7 @@ spec:
         technology: Ansible Playbook
       values:
         inputSpec:
-          - name: a
+          - name: {input_name}
             type: {type_declaration}
       ewccli: {{}}
 """
@@ -452,3 +452,35 @@ def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
 
     assert result.exit_code == 0, result.output
     m_clone.assert_called_once()
+
+
+def test_deploy_aborts_on_reserved_input_name_before_any_side_effect(runner, tmp_path):
+    """An input name pydantic cannot validate stops the deploy as a catalogue error."""
+    catalog = _write_catalog(tmp_path, "str", input_name="model_config")
+
+    with (
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as m_openstack,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as m_create,
+    ):
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--item-inputs",
+                "model_config=x",
+            ],
+            env={"COLUMNS": "500"},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "Invalid catalogue entry for item 'typed-item'" in result.output
+    assert "input name 'model_config' is reserved" in result.output
+    assert not isinstance(result.exception, TypeError)
+    m_clone.assert_not_called()
+    m_openstack.assert_not_called()
+    m_create.assert_not_called()

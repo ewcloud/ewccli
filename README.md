@@ -287,7 +287,7 @@ Type declarations are parsed, never executed, and only the following are support
 
 `T` can be any supported declaration, e.g. `Optional[List[str]]` or `Dict[str, List[int]]`. Dictionary keys must be `str`. Declarations are limited to 200 characters.
 
-Anything else, such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name, is a catalogue error. `ewc hub deploy` then stops before cloning the Item or creating any resource, and names the Item and the offending input. An entry without a `type` is a catalogue error too.
+Anything else, such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name, is a catalogue error. `ewc hub deploy` then stops before cloning the Item or creating any resource, and names the Item and the offending input. An entry without a `type` is a catalogue error too, and so is an input `name` that starts with `_` or `model_`, or that matches an attribute of pydantic's `BaseModel` (such as `json` or `copy`): the EWCCLI could not validate such inputs.
 
 ### Running a test
 Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed:
