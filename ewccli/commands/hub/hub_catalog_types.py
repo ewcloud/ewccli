@@ -14,9 +14,9 @@ are parsed with :mod:`ast` against a small allowlist and never evaluated.
 
 import ast
 import operator
-from types import GenericAlias
+from types import GenericAlias, UnionType
 from functools import reduce
-from typing import Any, Callable, Dict, List, Type
+from typing import Any, Callable, Dict, List, Type, Union, get_args, get_origin
 
 from pydantic import BaseModel, create_model
 
@@ -80,8 +80,22 @@ def _resolve_union_member(node: ast.expr) -> Any:
 
 
 def _union_of(members: List[Any]) -> Any:
-    """Build the union of a runtime list of types (``T1 | T2 | ...``)."""
+    """Build the union of a runtime list of types (``T1 | T2 | ...``).
+
+    Repeated members are rejected: they are a catalogue mistake, and ``None | None``
+    would otherwise sneak in a null-only type that a bare ``None`` is not allowed to be.
+    """
+    flat = [arg for member in members for arg in _union_members(member)]
+    if len(set(flat)) != len(flat):
+        raise CatalogTypeError("a union must not repeat a type")
     return reduce(operator.or_, members)
+
+
+def _union_members(member: Any) -> Any:
+    """Return the members of ``member`` if it is itself a union, else ``(member,)``."""
+    if get_origin(member) in (Union, UnionType):
+        return get_args(member)
+    return (member,)
 
 
 def _resolve_bit_or(node: ast.BinOp) -> Any:

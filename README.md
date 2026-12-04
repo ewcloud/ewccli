@@ -283,7 +283,7 @@ Type declarations are parsed, never executed, and only the following are support
 | `List[T]` or `list[T]` | A list whose elements are `T` (`list` alone: any list) |
 | `Dict[str, T]` or `dict[str, T]` | A mapping from strings to `T` (`dict` alone: any mapping) |
 | `Optional[T]` | `T` or `null` |
-| `Union[T1, T2, ...]` or `T1 \| T2` | Any of the listed types (`None` may be one of them) |
+| `Union[T1, T2, ...]` or `T1 \| T2` | Any of the listed types (`None` may be one of them; no type may be listed twice) |
 
 `T` can be any supported declaration, e.g. `Optional[List[str]]` or `Dict[str, List[int]]`. Dictionary keys must be `str`. Declarations are limited to 200 characters.
 

@@ -208,3 +208,23 @@ def test_build_input_model_names_the_field_when_building_fails(monkeypatch):
 def test_unknown_generic_is_reported_as_unsupported(type_expr, message):
     with pytest.raises(CatalogTypeError, match=message):
         parse_catalog_type(type_expr)
+
+
+@pytest.mark.parametrize(
+    "type_expr",
+    [
+        "None | None",
+        "Union[None, None]",
+        "Optional[None | None]",
+        "str | str",
+        "Union[str, str]",
+        "Union[Any, Any]",
+        "Union[str, int, str]",
+        "str | int | str",
+        "Optional[str | None]",
+        "Optional[Optional[str]]",
+    ],
+)
+def test_unions_repeating_a_type_are_rejected(type_expr):
+    with pytest.raises(CatalogTypeError, match="must not repeat a type"):
+        parse_catalog_type(type_expr)
