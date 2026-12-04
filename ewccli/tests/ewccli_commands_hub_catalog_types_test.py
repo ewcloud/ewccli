@@ -135,6 +135,10 @@ def test_empty_input_spec(spec):
         ([{"name": "a", "type": "str"}, "oops"], "inputSpec entry #2"),
         ({"name": "foo", "type": "str"}, "inputSpec must be a list"),
         (
+            [{"name": "foo", "type": "int"}, {"name": "foo", "type": "str"}],
+            "input 'foo' is declared twice",
+        ),
+        (
             [{"name": "foo", "type": "Set[int]"}],
             "input 'foo' declares type 'Set\\[int\\]'",
         ),

@@ -241,6 +241,8 @@ def parse_input_spec_types(input_spec: object) -> Dict[str, Any]:
     input_types: Dict[str, Any] = {}
     for position, entry in enumerate(input_spec, start=1):
         name = _entry_name(entry, position)
+        if name in input_types:
+            raise CatalogTypeError(f"input '{shorten(name)}' is declared twice")
         input_types[name] = _entry_type(entry, name)
     return input_types
 
