@@ -176,9 +176,7 @@ def _clone_repository(
     _LOGGER.info(
         f"⬇️ Starting to clone the repository '{repo_name}' into {command_path}..."
     )
-    git_command = [
-        f"""[ -d "$(basename '{source}' .git)/.git" ] || git clone '{source}' """
-    ]
+    git_command = ["git", "clone", "--", source, str(repo_path.resolve())]
     return run_command_from_host(
         description="git clone repository",
         command=git_command,
@@ -200,16 +198,20 @@ def _checkout_ref(
     """
     _LOGGER.info(f"🔒 Checking out ref '{ref}' for repository '{repo_name}'...")
 
-    checkout_command = [
-        f"git -C '{repo_path}' fetch --tags --force origin && "
-        f"git -C '{repo_path}' checkout --force '{ref}'"
-    ]
+    git_command = ["git", "-C", str(repo_path.resolve())]
     return_code, message = run_command_from_host(
-        description=f"git checkout ref {ref}",
-        command=checkout_command,
+        description="git fetch repository",
+        command=git_command + ["fetch", "--tags", "--force", "origin"],
         cwd=command_path,
         dry_run=dry_run,
     )
+    if return_code == 0:
+        return_code, message = run_command_from_host(
+            description=f"git checkout ref {ref}",
+            command=git_command + ["checkout", "--force", ref, "--"],
+            cwd=command_path,
+            dry_run=dry_run,
+        )
 
     if return_code != 0:
         return (
@@ -220,6 +222,21 @@ def _checkout_ref(
         )
 
     return 0, f"🔒 Checked out ref '{ref}' for repository '{repo_name}'."
+
+
+def _is_safe_git_ref(ref: Optional[str]) -> bool:
+    """Check that a catalogue ref cannot be misread by Git.
+
+    A leading dash would make Git parse the ref as a command-line option, and
+    a NUL byte cannot be passed as a process argument. A missing ref is safe,
+    since nothing is checked out in that case.
+
+    :param ref: Git ref (tag, branch or commit) taken from the catalogue.
+    :returns: True if the ref is missing or can be safely passed to Git.
+    """
+    if not ref:
+        return True
+    return not ref.startswith("-") and "\x00" not in ref
 
 
 def git_clone_item(
@@ -248,6 +265,9 @@ def git_clone_item(
     ########################################################################
     if dry_run:
         return 0, "Dry run: skipping git clone..."
+
+    if not _is_safe_git_ref(ref):
+        return 1, "Invalid Git ref: expected a tag, branch or commit."
 
     _LOGGER.info("Git clone item...")
     ########################################################################
