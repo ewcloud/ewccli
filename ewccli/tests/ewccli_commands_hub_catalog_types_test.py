@@ -192,3 +192,19 @@ def test_build_input_model_names_the_field_when_building_fails(monkeypatch):
     monkeypatch.setattr(hub_catalog_types, "create_model", refuse_b)
     with pytest.raises(CatalogTypeError, match="input 'b' cannot be validated: refused"):
         build_input_model([{"name": "a", "type": "int"}, {"name": "b", "type": "str"}])
+
+
+@pytest.mark.parametrize(
+    "type_expr,message",
+    [
+        ("Set[int]", "'Set' is not a supported type"),
+        ("Tuple[int, str]", "'Tuple' is not a supported type"),
+        ("Lisst[int]", "'Lisst' is not a supported type"),
+        ("typing.List[str]", "'typing.List' is not a supported type"),
+        ("str[int]", "'str' does not take type parameters"),
+        ("Any[int]", "'Any' does not take type parameters"),
+    ],
+)
+def test_unknown_generic_is_reported_as_unsupported(type_expr, message):
+    with pytest.raises(CatalogTypeError, match=message):
+        parse_catalog_type(type_expr)

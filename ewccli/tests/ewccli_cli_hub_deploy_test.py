@@ -391,8 +391,9 @@ spec:
             "\"__import__('pathlib').Path('{marker}').touch() or str\"",
             "is not a supported type",
         ),
-        ("Lisst[int]", "does not take type parameters"),
-        ("Set[int]", "does not take type parameters"),
+        ("Lisst[int]", "'Lisst' is not a supported type"),
+        ("Set[int]", "'Set' is not a supported type"),
+        ("str[int]", "'str' does not take type parameters"),
     ],
 )
 def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(

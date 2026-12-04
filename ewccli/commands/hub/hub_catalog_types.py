@@ -140,13 +140,15 @@ _GENERIC_BUILDERS: Dict[str, Callable[[List[ast.expr]], Any]] = {
 
 def _resolve_subscript(node: ast.Subscript) -> Any:
     """Resolve a parameterised generic such as ``List[str]``."""
-    builder = None
-    if isinstance(node.value, ast.Name):
-        builder = _GENERIC_BUILDERS.get(node.value.id)
+    generic = node.value.id if isinstance(node.value, ast.Name) else None
+    builder = _GENERIC_BUILDERS.get(generic) if generic else None
     if builder is None:
-        raise CatalogTypeError(
-            f"'{shorten(ast.unparse(node.value))}' does not take type parameters"
+        reason = (
+            "does not take type parameters"
+            if generic in _SCALAR_TYPES
+            else "is not a supported type"
         )
+        raise CatalogTypeError(f"'{shorten(ast.unparse(node.value))}' {reason}")
     arguments = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
     return builder(arguments)
 
