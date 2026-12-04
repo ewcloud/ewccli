@@ -228,3 +228,14 @@ def test_unknown_generic_is_reported_as_unsupported(type_expr, message):
 def test_unions_repeating_a_type_are_rejected(type_expr):
     with pytest.raises(CatalogTypeError, match="must not repeat a type"):
         parse_catalog_type(type_expr)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [{"name": "n" * 500}, {"name": "n" * 500, "type": "Set[int]"}],
+)
+def test_echoed_input_name_is_truncated(entry):
+    with pytest.raises(CatalogTypeError) as error:
+        parse_input_spec_types([entry])
+    assert "n" * 61 not in str(error.value)
+    assert "n" * 60 + "..." in str(error.value)

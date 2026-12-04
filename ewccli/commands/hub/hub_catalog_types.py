@@ -218,13 +218,13 @@ def _entry_name(entry: object, position: int) -> str:
 def _entry_type(entry: Dict[str, Any], name: str) -> Any:
     """Return the parsed type of an inputSpec entry."""
     if "type" not in entry:
-        raise CatalogTypeError(f"input '{name}' has no 'type'")
+        raise CatalogTypeError(f"input '{shorten(name)}' has no 'type'")
     try:
         return parse_catalog_type(entry["type"])
     except CatalogTypeError as error:
         declared = shorten(str(entry["type"]))
         raise CatalogTypeError(
-            f"input '{name}' declares type '{declared}': {error}"
+            f"input '{shorten(name)}' declares type '{declared}': {error}"
         ) from None
 
 
