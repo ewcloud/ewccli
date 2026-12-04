@@ -176,9 +176,7 @@ def _clone_repository(
     _LOGGER.info(
         f"⬇️ Starting to clone the repository '{repo_name}' into {command_path}..."
     )
-    git_command = [
-        f"""[ -d "$(basename '{source}' .git)/.git" ] || git clone '{source}' """
-    ]
+    git_command = ["git", "clone", "--", source, str(repo_path.resolve())]
     return run_command_from_host(
         description="git clone repository",
         command=git_command,
@@ -200,16 +198,20 @@ def _checkout_ref(
     """
     _LOGGER.info(f"🔒 Checking out ref '{ref}' for repository '{repo_name}'...")
 
-    checkout_command = [
-        f"git -C '{repo_path}' fetch --tags --force origin && "
-        f"git -C '{repo_path}' checkout --force '{ref}'"
-    ]
+    git_command = ["git", "-C", str(repo_path.resolve())]
     return_code, message = run_command_from_host(
-        description=f"git checkout ref {ref}",
-        command=checkout_command,
+        description="git fetch repository",
+        command=git_command + ["fetch", "--tags", "--force", "origin"],
         cwd=command_path,
         dry_run=dry_run,
     )
+    if return_code == 0:
+        return_code, message = run_command_from_host(
+            description=f"git checkout ref {ref}",
+            command=git_command + ["checkout", "--force", ref, "--"],
+            cwd=command_path,
+            dry_run=dry_run,
+        )
 
     if return_code != 0:
         return (
@@ -220,6 +222,21 @@ def _checkout_ref(
         )
 
     return 0, f"🔒 Checked out ref '{ref}' for repository '{repo_name}'."
+
+
+def _is_safe_git_ref(ref: Optional[str]) -> bool:
+    """Check that a catalogue ref cannot be misread by Git.
+
+    A leading dash would make Git parse the ref as a command-line option, and
+    a NUL byte cannot be passed as a process argument. A missing ref is safe,
+    since nothing is checked out in that case.
+
+    :param ref: Git ref (tag, branch or commit) taken from the catalogue.
+    :returns: True if the ref is missing or can be safely passed to Git.
+    """
+    if not ref:
+        return True
+    return not ref.startswith("-") and "\x00" not in ref
 
 
 def _validated_repo_path(
@@ -241,6 +258,26 @@ def _validated_repo_path(
             "Repository path must remain inside the deployment output directory."
         )
     return repo_path
+
+
+def _preflight_repo_path(
+    ref: Optional[str],
+    command_path: Path,
+    repo_name: str,
+    output_root: Optional[Path],
+) -> Tuple[Optional[Path], str]:
+    """Validate the catalogue ref and repository path before touching disk.
+
+    :returns: Tuple of (repository path, error message). The path is None
+        when validation fails.
+    """
+    if not _is_safe_git_ref(ref):
+        return None, "Invalid Git ref: expected a tag, branch or commit."
+
+    try:
+        return _validated_repo_path(command_path, repo_name, output_root), ""
+    except (OSError, RuntimeError, ValueError) as exc:
+        return None, f"Invalid repository deployment path: {exc}"
 
 
 def git_clone_item(  # noqa: CFQ002
@@ -272,19 +309,19 @@ def git_clone_item(  # noqa: CFQ002
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
+    # Define the directory path for outputs
+    dir_path = Path(command_path)
+
+    repo_path, error_message = _preflight_repo_path(
+        ref, dir_path, repo_name, output_root
+    )
+    if repo_path is None:
+        return 1, error_message
+
     _LOGGER.info("Git clone item...")
     ########################################################################
     # Git clone item to the correct path
     ########################################################################
-
-    # Define the directory path for outputs
-    dir_path = Path(command_path)
-
-    try:
-        repo_path = _validated_repo_path(dir_path, repo_name, output_root)
-    except (OSError, RuntimeError, ValueError) as exc:
-        return 1, f"Invalid repository deployment path: {exc}"
-
     dir_path.mkdir(parents=True, exist_ok=True)
 
     if force and repo_path.exists():

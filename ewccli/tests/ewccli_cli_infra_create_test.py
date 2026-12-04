@@ -65,6 +65,11 @@ def valid_public_key_openssh(valid_private_key_pem: str) -> str:
 
 
 @pytest.fixture(autouse=True)
+def clean_external_ip_env(monkeypatch):
+    monkeypatch.delenv("EWC_CLI_EXTERNAL_IP", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def mock_profile_loader(
     tmp_path, valid_private_key_pem, valid_public_key_openssh, monkeypatch
 ):
@@ -302,3 +307,47 @@ def test_create_success(runner, mock_create_server, mock_openstack_connect):
     assert result.exit_code == 0
     assert "Deployment Complete" in result.output
     assert "ssh -i" in result.output
+
+
+# -----------------------------
+# External IP option (issue #220)
+# -----------------------------
+def test_create_help_exposes_external_ip_flags(runner):
+    result = runner.invoke(cli, ["infra", "create", "--help"])
+
+    assert result.exit_code == 0
+    assert "--no-external-ip" in result.output
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "expected"),
+    [
+        ([], None, False),
+        (["--external-ip"], None, True),
+        (["--no-external-ip"], None, False),
+        ([], {"EWC_CLI_EXTERNAL_IP": "true"}, True),
+        ([], {"EWC_CLI_EXTERNAL_IP": "false"}, False),
+        (["--no-external-ip"], {"EWC_CLI_EXTERNAL_IP": "true"}, False),
+        (["--external-ip"], {"EWC_CLI_EXTERNAL_IP": "false"}, True),
+    ],
+    ids=[
+        "default-private",
+        "cli-enables",
+        "cli-disables",
+        "env-enables",
+        "env-disables",
+        "cli-disables-env-enables",
+        "cli-enables-env-disables",
+    ],
+)
+def test_create_external_ip_resolution(
+    runner, mock_create_server, mock_openstack_connect, args, env, expected
+):
+    """infra create has no catalog: unset means private, flags/env decide."""
+    result = runner.invoke(
+        cli, ["infra", "create", "my-server", *args], env=env or {}
+    )
+
+    assert result.exit_code == 0, result.output
+    server_inputs = mock_create_server.call_args.kwargs["server_inputs"]
+    assert server_inputs.external_ip is expected

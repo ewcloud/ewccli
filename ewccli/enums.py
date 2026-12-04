@@ -23,7 +23,6 @@ class Region(Enum):
 
     CCI1 = "CCI1"
     CCI2 = "CCI2"
-    WAW31 = "WAW3-1"
     R1 = "ECIS-R1"
     R2 = "ECIS-R2"
 
