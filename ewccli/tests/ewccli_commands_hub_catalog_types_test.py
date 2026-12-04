@@ -243,3 +243,25 @@ def test_echoed_input_name_is_truncated(entry):
         parse_input_spec_types([entry])
     assert "n" * 61 not in str(error.value)
     assert "n" * 60 + "..." in str(error.value)
+
+
+def test_declaration_length_cap_boundary():
+    """The README documents a 200-character cap: 200 is accepted, 201 is not."""
+    assert MAX_TYPE_DECLARATION_LENGTH == 200
+    assert parse_catalog_type(" " * 197 + "str") is str
+    with pytest.raises(CatalogTypeError, match="longer than 200 characters"):
+        parse_catalog_type(" " * 198 + "str")
+
+
+def test_echo_limit_boundary():
+    """Echoed text is cut at exactly 60 characters."""
+    exact = "U" * 60
+    with pytest.raises(CatalogTypeError) as error:
+        parse_input_spec_types([{"name": "foo", "type": exact}])
+    assert f"declares type '{exact}':" in str(error.value)
+
+    longer = "U" * 61
+    with pytest.raises(CatalogTypeError) as error:
+        parse_input_spec_types([{"name": "foo", "type": longer}])
+    assert f"declares type '{exact}...':" in str(error.value)
+    assert longer not in str(error.value)
