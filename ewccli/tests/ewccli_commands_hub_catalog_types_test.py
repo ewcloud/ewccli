@@ -248,12 +248,16 @@ def test_repeated_union_members_collapse_like_standard_typing(type_expr, expecte
 
 
 @pytest.mark.parametrize(
-    "entry",
-    [{"name": "n" * 500}, {"name": "n" * 500, "type": "Set[int]"}],
+    "spec",
+    [
+        [{"name": "n" * 500}],
+        [{"name": "n" * 500, "type": "Set[int]"}],
+        [{"name": "n" * 500, "type": "str"}, {"name": "n" * 500, "type": "str"}],
+    ],
 )
-def test_echoed_input_name_is_truncated(entry):
+def test_echoed_input_name_is_truncated(spec):
     with pytest.raises(CatalogTypeError) as error:
-        parse_input_spec_types([entry])
+        parse_input_spec_types(spec)
     assert "n" * 61 not in str(error.value)
     assert "n" * 60 + "..." in str(error.value)
 
@@ -278,3 +282,10 @@ def test_echo_limit_boundary():
         parse_input_spec_types([{"name": "foo", "type": longer}])
     assert f"declares type '{exact}...':" in str(error.value)
     assert longer not in str(error.value)
+
+
+def test_echoed_underscore_name_is_truncated():
+    with pytest.raises(CatalogTypeError) as error:
+        parse_input_spec_types([{"name": "_" + "n" * 500, "type": "str"}])
+    assert "_" + "n" * 59 + "..." in str(error.value)
+    assert "n" * 60 not in str(error.value)
