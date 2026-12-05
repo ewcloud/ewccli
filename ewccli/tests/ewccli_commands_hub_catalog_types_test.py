@@ -225,23 +225,26 @@ def test_unknown_generic_is_reported_as_unsupported(type_expr, message):
 
 
 @pytest.mark.parametrize(
-    "type_expr",
+    "type_expr", ["None | None", "Union[None, None]", "Optional[None | None]"]
+)
+def test_null_only_unions_are_rejected(type_expr):
+    with pytest.raises(CatalogTypeError, match="other than None"):
+        parse_catalog_type(type_expr)
+
+
+@pytest.mark.parametrize(
+    "type_expr,expected",
     [
-        "None | None",
-        "Union[None, None]",
-        "Optional[None | None]",
-        "str | str",
-        "Union[str, str]",
-        "Union[Any, Any]",
-        "Union[str, int, str]",
-        "str | int | str",
-        "Optional[str | None]",
-        "Optional[Optional[str]]",
+        ("str | str", str),
+        ("Union[str, int, str]", Union[str, int]),
+        ("str | int | str", Union[str, int]),
+        ("Optional[Union[str, None]]", Optional[str]),
+        ("Optional[str] | None", Optional[str]),
+        ("Optional[Optional[str]]", Optional[str]),
     ],
 )
-def test_unions_repeating_a_type_are_rejected(type_expr):
-    with pytest.raises(CatalogTypeError, match="must not repeat a type"):
-        parse_catalog_type(type_expr)
+def test_repeated_union_members_collapse_like_standard_typing(type_expr, expected):
+    assert parse_catalog_type(type_expr) == expected
 
 
 @pytest.mark.parametrize(
