@@ -454,8 +454,9 @@ def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
     m_clone.assert_called_once()
 
 
-def test_deploy_aborts_on_reserved_input_name_before_any_side_effect(runner, tmp_path):
-    """An input name pydantic cannot validate stops the deploy as a catalogue error."""
+def test_deploy_aborts_on_unusable_input_name_before_any_side_effect(runner, tmp_path):
+    """An input name pydantic refuses stops the deploy as a catalogue error, before
+    cloning: the early check builds the whole validation model, not just the types."""
     catalog = _write_catalog(tmp_path, "str", input_name="model_config")
 
     with (
@@ -479,7 +480,7 @@ def test_deploy_aborts_on_reserved_input_name_before_any_side_effect(runner, tmp
 
     assert result.exit_code == 1, result.output
     assert "Invalid catalogue entry for item 'typed-item'" in result.output
-    assert "input name 'model_config' is reserved" in result.output
+    assert "input 'model_config' cannot be validated" in result.output
     assert not isinstance(result.exception, TypeError)
     m_clone.assert_not_called()
     m_openstack.assert_not_called()

@@ -467,8 +467,15 @@ def test_missing_type_is_a_catalog_error_not_a_key_error():
         validate_item_input_types({"foo": "x"}, [{"name": "foo"}])
 
 
-@pytest.mark.parametrize("name", ["model_config", "model_dump", "_port"])
-def test_reserved_input_name_is_a_catalog_error_not_a_crash(name):
+@pytest.mark.parametrize(
+    "name,message",
+    [
+        ("model_config", "input 'model_config' cannot be validated"),
+        ("model_dump", "input 'model_dump' cannot be validated"),
+        ("_port", "must not start with '_'"),
+    ],
+)
+def test_unusable_input_name_is_a_catalog_error_not_a_crash(name, message):
     """Regression: these names crashed create_model or were never validated."""
-    with pytest.raises(CatalogTypeError, match="is reserved"):
+    with pytest.raises(CatalogTypeError, match=message):
         validate_item_input_types({name: "x"}, [{"name": name, "type": "int"}])

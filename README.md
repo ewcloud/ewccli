@@ -294,7 +294,7 @@ Anything else, such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a mi
 The following are catalogue errors too:
 - an entry without a `type`;
 - two entries with the same `name`;
-- an input `name` that starts with `_` or `model_`, or that matches an attribute of pydantic's `BaseModel` (such as `json` or `copy`), because the EWCCLI could not validate it.
+- an input `name` that the EWCCLI cannot validate: one starting with `_`, or one that pydantic refuses as a field name, such as `model_config` or `model_dump`.
 
 ### Running a test
 Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed:

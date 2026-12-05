@@ -192,25 +192,16 @@ def parse_catalog_type(type_expr: object) -> Any:
     return _resolve(tree.body)
 
 
-def _is_reserved_name(name: str) -> bool:
-    """Tell whether pydantic cannot use ``name`` as a validated field.
-
-    Names starting with ``_`` become private attributes that are never validated, and
-    ``model_*`` names or :class:`BaseModel` members make ``create_model`` fail or shadow
-    the model's own attributes.
-    """
-    return name.startswith("_") or name.startswith("model_") or hasattr(BaseModel, name)
-
-
 def _entry_name(entry: object, position: int) -> str:
     """Return the input name of an inputSpec entry."""
     name = entry.get("name") if isinstance(entry, dict) else None
     if not isinstance(name, str) or not name:
         raise CatalogTypeError(f"inputSpec entry #{position} has no valid 'name'")
-    if _is_reserved_name(name):
+    if name.startswith("_"):
+        # pydantic makes such fields private attributes, which are never validated.
         raise CatalogTypeError(
-            f"input name '{shorten(name)}' is reserved: names must not start with "
-            "'_' or 'model_', nor match a pydantic BaseModel attribute"
+            f"input name '{shorten(name)}' must not start with '_', "
+            "because such inputs cannot be validated"
         )
     return name
 

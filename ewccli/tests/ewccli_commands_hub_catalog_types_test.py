@@ -149,20 +149,30 @@ def test_input_spec_errors_name_the_entry(spec, message):
         parse_input_spec_types(spec)
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["model_config", "model_dump", "model_anything", "_private", "__init__", "json"],
-)
-def test_reserved_input_names_are_rejected(name):
-    """Names pydantic cannot validate as fields must be catalogue errors, not crashes."""
-    with pytest.raises(CatalogTypeError, match="is reserved"):
+@pytest.mark.parametrize("name", ["_private", "__init__", "_"])
+def test_underscore_input_names_are_rejected(name):
+    """pydantic would make these private attributes that are never validated."""
+    with pytest.raises(CatalogTypeError, match="must not start with '_'"):
         parse_input_spec_types([{"name": name, "type": "str"}])
 
 
-@pytest.mark.parametrize("name", ["model", "my_model_config", "port", "dns_name"])
-def test_ordinary_input_names_are_accepted(name):
-    assert parse_input_spec_types([{"name": name, "type": "int"}]) == {name: int}
-    create_model("Probe", **{name: (int, ...)})
+@pytest.mark.parametrize("name", ["model_config", "model_dump", "model_validate"])
+def test_input_names_pydantic_refuses_are_catalog_errors(name):
+    """Names that make create_model fail are reported, naming the input."""
+    with pytest.raises(CatalogTypeError, match=f"input '{name}' cannot be validated"):
+        build_input_model([{"name": name, "type": "str"}])
+
+
+@pytest.mark.filterwarnings("ignore:Field name .* shadows an attribute:UserWarning")
+@pytest.mark.parametrize(
+    "name",
+    ["model", "model_name", "model_version", "json", "schema", "copy", "port"],
+)
+def test_ordinary_input_names_are_accepted_and_validated(name):
+    model = build_input_model([{"name": name, "type": "int"}])
+    model(**{name: 1})
+    with pytest.raises(ValidationError):
+        model(**{name: "not an int"})
 
 
 def test_echoed_declaration_is_truncated():
