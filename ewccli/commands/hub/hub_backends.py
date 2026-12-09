@@ -8,12 +8,12 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import os
 import shutil
 import socket
 import json
 import time
 from pathlib import Path
-from urllib.parse import quote
 from typing import Tuple, Optional, Dict
 
 import requests
@@ -25,6 +25,7 @@ from ewccli.enums import Federee
 from ewccli.commands.hub.hub_utils import github_repo_path_parts
 from ewccli.commands.hub.hub_utils import validated_repo_path
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
+from ewccli.backends.ansible.backend_ansible import ansible_private_data_dir
 from ewccli.logger import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -398,6 +399,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     working_directory_path: str,
     extra_vars: str,
     env: Dict[str, str],
+    private_data_dir: str,
 ) -> int:
     """Run the item playbook, retrying on failure."""
     ansible_command = [
@@ -427,6 +429,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
             ],
             extra_vars=extra_vars,
             env=env,
+            private_data_dir=private_data_dir,
         )
 
         if return_code == 0:
@@ -444,6 +447,23 @@ def _run_ansible_attempts(  # noqa: CFQ002
             )
 
     return 1
+
+
+def _write_inventory(private_data_dir: str, server_name: str, ip_machine: str) -> str:
+    """Write the Ansible inventory of the item VM.
+
+    :param private_data_dir: Private ansible-runner directory owned by ewccli.
+    :param server_name: Inventory group name (the VM name).
+    :param ip_machine: IP address of the VM.
+    :returns: Absolute path of the inventory file.
+    """
+    hosts_file_path = os.path.join(private_data_dir, "hosts.ini")
+    inventory_content = f"[{server_name}]\n{ip_machine or ''}\n\n"
+    _LOGGER.debug(f"Saving inventory to {hosts_file_path}:\n{inventory_content}")
+
+    with open(hosts_file_path, "w") as f:
+        f.write(inventory_content)
+    return hosts_file_path
 
 
 def run_ansible_item(  # noqa: CFQ002
@@ -466,25 +486,6 @@ def run_ansible_item(  # noqa: CFQ002
     ansible_backend.install_ansible_roles(
         requirements_path=requirements_file_path, dry_run=dry_run
     )
-
-    # Create inventory file
-    if not ip_machine:
-        machine_ips = [""]
-    else:
-        machine_ips = [ip_machine]
-
-    # The item key comes from the catalogue: encode it so the inventory
-    # always stays one file inside the item directory.
-    hosts_file_name = f"hosts-{quote(item, safe='')}.ini"
-    hosts_file_path = f"{working_directory_path}/{hosts_file_name}"
-    _LOGGER.debug(f"Saving {hosts_file_name} file to {hosts_file_path}")
-
-    inventory_content = f"[{server_name}]\n"
-    inventory_content += "\n".join(machine_ips) + "\n\n"
-    _LOGGER.debug(f"Inventory content {inventory_content}")
-
-    with open(hosts_file_path, "w") as f:
-        f.write(inventory_content)
 
     # ansible_command = [
     #     f"ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook -i {hosts_file_path} -u {username}"
@@ -525,17 +526,26 @@ def run_ansible_item(  # noqa: CFQ002
         )
         return 1
 
-    return _run_ansible_attempts(
-        item=item,
-        server_name=server_name,
-        username=username,
-        hosts_file_path=hosts_file_path,
-        ssh_private_key_path=ssh_private_key_path,
-        main_file_path=main_file_path,
-        working_directory_path=working_directory_path,
-        extra_vars=extra_vars,
-        env=env,
+    # Runner files and the inventory live in a private directory owned by
+    # ewccli; the item directory (possibly the user's own local source) is
+    # only read.
+    runner_parent = (
+        ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS
+        / ewc_hub_config.EWC_CLI_ANSIBLE_RUNNER_DIR_NAME
     )
+    with ansible_private_data_dir(runner_parent) as private_data_dir:
+        return _run_ansible_attempts(
+            item=item,
+            server_name=server_name,
+            username=username,
+            hosts_file_path=_write_inventory(private_data_dir, server_name, ip_machine),
+            ssh_private_key_path=ssh_private_key_path,
+            main_file_path=main_file_path,
+            working_directory_path=working_directory_path,
+            extra_vars=extra_vars,
+            env=env,
+            private_data_dir=private_data_dir,
+        )
 
 
 def run_ansible_playbook_item(  # noqa: CFQ002

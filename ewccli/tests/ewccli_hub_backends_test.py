@@ -384,33 +384,61 @@ def test_inaccessible_source_creates_no_directories(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("item", ["../../escape", "a/b", ".."])
-def test_inventory_stays_inside_item_directory(tmp_path, monkeypatch, item):
-    """The catalogue item key cannot place the inventory outside the item."""
+@pytest.mark.parametrize("outcome", ["success", "failure", "error"])
+def test_inventory_and_runner_files_stay_out_of_item(tmp_path, monkeypatch, item, outcome):
+    """The inventory lives in a private runner dir, removed after every run."""
     from unittest.mock import MagicMock
 
+    from ewccli.configuration import config as ewc_hub_config
+
+    outputs = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", outputs)
     work = tmp_path / "work" / "item"
     work.mkdir(parents=True)
     monkeypatch.setattr(hub_backends, "wait_for_ssh_ready", lambda *_, **__: True)
+    monkeypatch.setattr(hub_backends.time, "sleep", lambda *_: None)
     monkeypatch.setattr(
         hub_backends.ansible_backend, "install_ansible_roles", lambda **__: (0, "")
     )
-    run_live = MagicMock(return_value=0)
-    monkeypatch.setattr(hub_backends.ansible_backend, "run_ansible_live", run_live)
+    inventories = []
 
-    rc = hub_backends.run_ansible_item(
-        item=item,
-        item_inputs=None,
-        server_name="server",
-        ip_machine="10.0.0.5",
-        username="cloud-user",
-        main_file_path=str(work / "main.yml"),
-        requirements_file_path=str(work / "requirements.yml"),
-        working_directory_path=str(work),
-        ssh_private_key_path=str(tmp_path / "key"),
+    def run_live(**kwargs):
+        inventory = Path(kwargs["cmdline"][2])
+        inventories.append((inventory, inventory.read_text()))
+        assert kwargs["working_directory_path"] == str(work)
+        assert inventory.parent == Path(kwargs["private_data_dir"])
+        if outcome == "error":
+            raise RuntimeError("runner crashed")
+        return 0 if outcome == "success" else 2
+
+    monkeypatch.setattr(
+        hub_backends.ansible_backend, "run_ansible_live", MagicMock(side_effect=run_live)
     )
 
-    assert rc == 0
-    inventory = Path(run_live.call_args.kwargs["cmdline"][2])
-    assert inventory.parent == work
-    assert inventory.read_text() == "[server]\n10.0.0.5\n\n"
-    assert sorted(p.name for p in tmp_path.rglob("hosts-*")) == [inventory.name]
+    def deploy():
+        return hub_backends.run_ansible_item(
+            item=item,
+            item_inputs=None,
+            server_name="server",
+            ip_machine="10.0.0.5",
+            username="cloud-user",
+            main_file_path=str(work / "main.yml"),
+            requirements_file_path=str(work / "requirements.yml"),
+            working_directory_path=str(work),
+            ssh_private_key_path=str(tmp_path / "key"),
+        )
+
+    if outcome == "error":
+        with pytest.raises(RuntimeError):
+            deploy()
+    else:
+        assert deploy() == (0 if outcome == "success" else 1)
+
+    inventory, content = inventories[0]
+    assert inventory.parent.parent == outputs / "runner"
+    assert content == "[server]\n10.0.0.5\n\n"
+    assert not any(work.iterdir())
+    assert not any((outputs / "runner").iterdir())
+    assert sorted(p.name for p in tmp_path.rglob("*")) == sorted(
+        ["outputs", "runner", "work", "item"]
+    )
