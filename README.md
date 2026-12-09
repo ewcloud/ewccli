@@ -392,11 +392,14 @@ env:
   EWC_CLI_SECRET_BUCKET_LOGS_SECRET_KEY: ${{ secrets.BUCKET_LOGS_SECRET_KEY }}
 ```
 
-The CLI reads these variables, checks that every sensitive input is present,
-and forwards only a `lookup('env', ...)` expression to Ansible. Secret values
-are excluded from the command line, the ansible-runner `args` file and CLI
-logs (Ansible task output is masked as well). A sensitive value supplied on the
-command line fails with a clear error instead of being deployed.
+The CLI reads these variables, checks that every sensitive input is present and
+non-empty (whitespace-only values count as missing), and forwards only a
+`lookup('env', ...)` expression to Ansible. Input names must contain only
+letters, digits and dashes so the generated variable name is valid; names that
+collide after normalisation are rejected. Secret values are excluded from the
+command line, the ansible-runner `args` file and CLI logs (Ansible task output
+is masked as well). A sensitive value supplied on the command line fails with a
+clear error instead of being deployed.
 
 For S3-based items, use a **dedicated, rotatable credential scoped to read-only
 access to the `bucket-logs` prefix only**. A minimal policy looks like:
