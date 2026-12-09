@@ -1102,8 +1102,11 @@ class OpenstackBackend:
         :param server_name: The server name
         :param force: if enabled, also machine not created with the CLI will be deleted.
         :param dry_run: if enabled, nothing is deleted.
-        :parame server_info: Previously resolved server, reused for cleanup and delete.
-        :returns: False on failure
+        :param server_info: Server already resolved by the caller. When set, the name
+            is not looked up again. Cleanup stays in ``pre_delete_server``.
+        :returns: ``(ServerResult, message)``. ``changed`` is True only when the
+            server was deleted. ``success`` is False when the server exists, was
+            not created by ewccli, and ``force`` is false.
         """
         if dry_run:
             _LOGGER.warning(f"Dry run enabled. {server_name} won't be deleted.")
