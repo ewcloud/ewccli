@@ -751,3 +751,74 @@ def test_dry_run_rejects_invalid_catalogue_values(runner, tmp_path, monkeypatch,
     assert result.exit_code == 1, result.output
     assert "Dry run: skipping OpenStack" not in result.output
     assert not root.exists()
+
+
+# -----------------------------
+# Issue #231 reproduction
+# -----------------------------
+def test_issue_231_force_deploy_cannot_delete_outside_outputs(
+    runner, tmp_path, monkeypatch
+):
+    """`ewc hub --path-to-catalog <catalogue> deploy <item> --force` with a
+    traversing version leaves the victim directory alone and creates no VM.
+    """
+    import yaml
+
+    import ewccli.commands.hub.hub_backends as hub_backends
+
+    root = tmp_path / "home" / ".ewccli" / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    version = "1.0.0/../../../victim"
+    repo = "ssh-bastion-flavour"
+
+    # Before the fix, the clone path was built by string concatenation and
+    # resolved to <tmp>/home/victim/<repo>, which --force deleted.
+    victim = Path(f"{root}/{repo}-{version}/{repo}").resolve()
+    assert victim == tmp_path / "home" / "victim" / repo
+    victim.mkdir(parents=True)
+    (victim / "keep.txt").write_text("unrelated data")
+
+    catalogue = tmp_path / "custom_catalog.yaml"
+    catalogue.write_text(
+        yaml.safe_dump(
+            {
+                "spec": {
+                    "items": {
+                        repo: {
+                            "version": version,
+                            "sources": [f"https://github.com/ewcloud/{repo}"],
+                            "annotations": {
+                                "others": "EWCCLI-compatible",
+                                "technology": "Ansible Playbook",
+                            },
+                            "values": {
+                                "inputSpec": [],
+                                "pathToMainFile": "playbook.yml",
+                            },
+                            "ewccli": {},
+                        }
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: True)
+
+    with (
+        patch(
+            "ewccli.commands.hub.hub_backends.run_command_from_host",
+            side_effect=AssertionError("git must not run"),
+        ),
+        patch("ewccli.commands.hub.hub_command.create_server_command") as create,
+    ):
+        result = runner.invoke(
+            cli,
+            ["hub", "--path-to-catalog", str(catalogue), "deploy", repo, "--force"],
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "Invalid Git ref" in result.output
+    create.assert_not_called()
+    assert (victim / "keep.txt").read_text() == "unrelated data"
+    assert sorted(p.name for p in victim.parent.rglob("*")) == sorted([repo, "keep.txt"])
+    assert not root.exists()
