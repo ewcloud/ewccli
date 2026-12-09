@@ -286,10 +286,14 @@ def test_requirements_path_is_one_literal_argument(tmp_path, monkeypatch):
         ("-1.0.0", False),
         ("--output=INJECTED", False),
         ("1.0\x00.0", False),
+        ("1.0.0/../../../victim", False),
+        ("..\\victim", False),
+        ("v1..v2", False),
+        ("1.0.0.", True),
     ],
 )
 def test_is_safe_git_ref(ref, expected):
-    """Missing refs are safe; refs starting with a dash or containing NUL are not."""
+    """Missing refs are safe; refs starting with a dash, containing NUL or ".." are not."""
     assert hub_backends._is_safe_git_ref(ref) is expected
 
 @pytest.mark.parametrize("repo_name", ["..", "../victim", "a/../../victim"])

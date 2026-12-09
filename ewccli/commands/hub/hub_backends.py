@@ -230,15 +230,17 @@ def _is_safe_git_ref(ref: Optional[str]) -> bool:
     """Check that a catalogue ref cannot be misread by Git.
 
     A leading dash would make Git parse the ref as a command-line option, and
-    a NUL byte cannot be passed as a process argument. A missing ref is safe,
-    since nothing is checked out in that case.
+    a NUL byte cannot be passed as a process argument. Git never allows ".."
+    in a ref name (see git check-ref-format), and as a revision it denotes a
+    range that cannot be checked out. A missing ref is safe, since nothing
+    is checked out in that case.
 
     :param ref: Git ref (tag, branch or commit) taken from the catalogue.
     :returns: True if the ref is missing or can be safely passed to Git.
     """
     if not ref:
         return True
-    return not ref.startswith("-") and "\x00" not in ref
+    return not ref.startswith("-") and "\x00" not in ref and ".." not in ref
 
 
 def _preflight_repo_path(ref: Optional[str], repo_path: Path) -> str:
