@@ -442,3 +442,42 @@ def test_inventory_and_runner_files_stay_out_of_item(tmp_path, monkeypatch, item
     assert sorted(p.name for p in tmp_path.rglob("*")) == sorted(
         ["outputs", "runner", "work", "item"]
     )
+
+
+@pytest.mark.parametrize(
+    "ref,repo_name", [("--output=INJECTED", "itemrepo"), ("1.0.0", "..")]
+)
+def test_dry_run_still_validates(tmp_path, monkeypatch, ref, repo_name):
+    """A dry run rejects what a real run rejects, without network or disk use."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+    rc, msg = git_clone_item(
+        source="https://github.com/org/itemrepo",
+        repo_path=out / "item-1" / repo_name,
+        dry_run=True,
+        ref=ref,
+    )
+    assert rc != 0
+    assert "Dry run" not in msg
+    assert not out.exists()
+
+
+def test_dry_run_valid_values_skip_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+    rc, msg = git_clone_item(
+        source="https://github.com/org/itemrepo",
+        repo_path=tmp_path / "out" / "item-1" / "itemrepo",
+        dry_run=True,
+        ref="1.0.0",
+    )
+    assert rc == 0
+    assert "Dry run" in msg
+    assert not (tmp_path / "out").exists()

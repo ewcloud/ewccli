@@ -717,3 +717,37 @@ def test_nested_item_files_are_accepted(hub_deploy_local_item, values, main, req
     kwargs = ansible.call_args.kwargs
     assert kwargs["main_file_path"] == str(source_dir / main)
     assert kwargs["requirements_file_path"] == str(source_dir / requirements)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"version": "--upload-pack=touch INJECTED"},
+        {"sources": ["https://github.com/ewcloud/.."]},
+        {"values": {"inputSpec": [], "pathToMainFile": "../outside.yml"}},
+    ],
+    ids=["option-ref", "repo-name", "main-file"],
+)
+def test_dry_run_rejects_invalid_catalogue_values(runner, tmp_path, monkeypatch, values):
+    """--dry-run reports the error a real deployment would raise."""
+    import yaml
+
+    import ewccli.commands.hub.hub_backends as hub_backends
+
+    catalog = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
+    data = yaml.safe_load(catalog.read_text())
+    data["spec"]["items"]["ssh-bastion-flavour"].update(values)
+    catalog.write_text(yaml.safe_dump(data))
+    root = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+
+    result = runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour", "--dry-run"])
+
+    assert result.exit_code == 1, result.output
+    assert "Dry run: skipping OpenStack" not in result.output
+    assert not root.exists()

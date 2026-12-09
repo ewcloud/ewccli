@@ -274,38 +274,17 @@ def _source_access_error(source: str) -> str:
     return f"The repository {source} is not accessible or does not exist."
 
 
-def git_clone_item(
-    source: str,
-    repo_path: Path,
-    dry_run: bool = False,
-    force: bool = False,
-    ref: Optional[str] = None,
+def _clone_and_checkout(
+    source: str, repo_path: Path, force: bool, ref: Optional[str]
 ) -> Tuple[int, str]:
-    """Git clone item and checkout the requested ref.
+    """Clone the item into its validated cache directory and checkout the ref.
 
     :param source: Git repository URL to clone.
-    :param repo_path: Repository working copy, as validated by
-        ``resolve_item_cache_paths``. Its parent is the item cache directory.
-    :param dry_run: When True, no action is performed.
+    :param repo_path: Validated repository working copy.
     :param force: When True, delete an existing clone before cloning again.
     :param ref: Git ref (tag, branch or commit) to checkout after cloning.
-        When provided, the repository is always brought to this ref, even
-        when the clone itself is skipped because it already exists, so that
-        different users deploying the same item version run the same code.
     :returns: Tuple of (return code, message).
     """
-    ########################################################################
-    # Prepare input for items
-    ########################################################################
-    if dry_run:
-        return 0, "Dry run: skipping git clone..."
-
-    # Check the source before touching disk, so that an unreachable
-    # repository never costs the user their existing working copy.
-    error_message = _preflight_repo_path(ref, repo_path) or _source_access_error(source)
-    if error_message:
-        return 1, error_message
-
     # Directory path for outputs
     dir_path = repo_path.parent
     command_path = str(dir_path)
@@ -327,7 +306,7 @@ def git_clone_item(
         command_path=command_path,
         repo_path=repo_path,
         force=force,
-        dry_run=dry_run,
+        dry_run=False,
     )
 
     if return_code == 0 and ref:
@@ -336,10 +315,49 @@ def git_clone_item(
             repo_name=repo_name,
             ref=ref,
             command_path=command_path,
-            dry_run=dry_run,
+            dry_run=False,
         )
 
     return return_code, message
+
+
+def git_clone_item(
+    source: str,
+    repo_path: Path,
+    dry_run: bool = False,
+    force: bool = False,
+    ref: Optional[str] = None,
+) -> Tuple[int, str]:
+    """Git clone item and checkout the requested ref.
+
+    :param source: Git repository URL to clone.
+    :param repo_path: Repository working copy, as validated by
+        ``resolve_item_cache_paths``. Its parent is the item cache directory.
+    :param dry_run: When True, only the ref and path are validated: nothing
+        is cloned, deleted or fetched.
+    :param force: When True, delete an existing clone before cloning again.
+    :param ref: Git ref (tag, branch or commit) to checkout after cloning.
+        When provided, the repository is always brought to this ref, even
+        when the clone itself is skipped because it already exists, so that
+        different users deploying the same item version run the same code.
+    :returns: Tuple of (return code, message).
+    """
+    ########################################################################
+    # Prepare input for items
+    ########################################################################
+    # Side-effect-free checks run in dry-run mode too, so that a dry run
+    # rejects the same catalogue values as a real deployment.
+    error_message = _preflight_repo_path(ref, repo_path)
+    if dry_run and not error_message:
+        return 0, "Dry run: skipping git clone..."
+
+    # Check the source before touching disk, so that an unreachable
+    # repository never costs the user their existing working copy.
+    error_message = error_message or _source_access_error(source)
+    if error_message:
+        return 1, error_message
+
+    return _clone_and_checkout(source=source, repo_path=repo_path, force=force, ref=ref)
 
 
 def wait_for_ssh_ready(
