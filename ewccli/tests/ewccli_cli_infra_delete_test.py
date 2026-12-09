@@ -13,7 +13,10 @@ from unittest.mock import patch, MagicMock
 
 from ewccli.ewccli import cli
 from ewccli.enums import Federee, Region
-from openstack.compute.v2.server import Server
+
+
+def _server(metadata):
+    return {"id": "server-id", "name": "my-server", "metadata": metadata}
 
 
 class MockProfile:
@@ -54,9 +57,7 @@ def mock_profile_loader(monkeypatch):
 @pytest.fixture
 def mock_openstack_connect():
     with patch("ewccli.commands.infra_command.OpenstackBackend.connect") as mock:
-        mock.return_value.get_server.return_value = Server(
-            id="server-id", name="my-server", metadata={"deployed": "ewccli"}
-        )
+        mock.return_value.get_server.return_value = _server({"deployed": "ewccli"})
         yield mock
 
 
@@ -193,13 +194,14 @@ def test_delete_env_var_server_name(
     assert mock_delete_server.call_args.kwargs["server_name"] == "other-server"
 
 
-@pytest.mark.parametrize("metadata", [None, {}, {"deployed": "other"}, {"deployed": ""}])
+@pytest.mark.parametrize(
+    "metadata",
+    [None, {}, {"deployed": ""}, {"deployed": "true"}, {"deployed": "other"}],
+)
 def test_delete_unmanaged_server_keeps_all_resources(
     runner, mock_openstack_connect, mock_pre_delete, mock_delete_server, metadata
 ):
-    mock_openstack_connect.return_value.get_server.return_value = Server(
-        id="server-id", name="my-server", metadata=metadata
-    )
+    mock_openstack_connect.return_value.get_server.return_value = _server(metadata)
 
     result = runner.invoke(cli, ["infra", "delete", "my-server"])
 
@@ -216,9 +218,7 @@ def test_delete_unmanaged_server_keeps_all_resources(
 def test_delete_force_allows_unmanaged_cleanup(
     runner, mock_openstack_connect, mock_pre_delete, mock_delete_server
 ):
-    mock_openstack_connect.return_value.get_server.return_value = Server(
-        id="server-id", name="my-server", metadata={}
-    )
+    mock_openstack_connect.return_value.get_server.return_value = _server({})
 
     result = runner.invoke(cli, ["infra", "delete", "my-server", "--force"])
 

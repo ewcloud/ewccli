@@ -15,6 +15,7 @@ import openstack
 
 from ewccli.backends.openstack.backend_ostack import OpenstackBackend
 from ewccli.backends.openstack.backend_ostack import ExtraVolumesResult
+from ewccli.backends.openstack.backend_ostack import is_ewccli_managed
 
 
 @pytest.fixture
@@ -410,7 +411,32 @@ def test_ssh_key_comment_ignored(tmp_path, backend):
     assert result is True
 
 
-@pytest.mark.parametrize("metadata", [None, {}, {"deployed": "other"}])
+class _WithMetadata:
+    def __init__(self, metadata):
+        self.metadata = metadata
+
+
+@pytest.mark.parametrize(
+    ("metadata", "managed"),
+    [
+        (None, False),
+        ({}, False),
+        ({"deployed": ""}, False),
+        ({"deployed": "true"}, False),
+        ({"deployed": "yes"}, False),
+        ({"deployed": "other"}, False),
+        ({"deployed": "ewccli"}, True),
+    ],
+)
+def test_is_ewccli_managed_accepts_mapping_and_attribute(metadata, managed):
+    assert is_ewccli_managed({"metadata": metadata}) is managed
+    assert is_ewccli_managed(_WithMetadata(metadata)) is managed
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [None, {}, {"deployed": ""}, {"deployed": "true"}, {"deployed": "other"}],
+)
 def test_delete_server_requires_exact_provenance(backend, metadata):
     conn = MagicMock()
     conn.get_server.return_value = SimpleNamespace(metadata=metadata)
