@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from click.testing import CliRunner
 from unittest.mock import MagicMock, patch
 
@@ -354,6 +355,162 @@ def test_validate_item_rejects_compatible_but_not_deployable():
 
     assert "not deployable" in str(exc.value)
 
+
+# -----------------------------
+# Catalogue inputSpec type declarations (issue #229)
+# -----------------------------
+def _write_catalog(tmp_path, type_declaration, input_name="a"):
+    catalog = tmp_path / "bad-items.yaml"
+    catalog.write_text(
+        f"""
+spec:
+  items:
+    typed-item:
+      version: "1.0.0"
+      sources:
+        - https://github.com/ewcloud/ssh-bastion-flavour
+      annotations:
+        others: EWCCLI-compatible
+        technology: Ansible Playbook
+      values:
+        inputSpec:
+          - name: {input_name}
+            type: {type_declaration}
+      ewccli: {{}}
+"""
+    )
+    return catalog
+
+
+@pytest.mark.parametrize(
+    "type_declaration,expected",
+    [
+        (
+            "\"__import__('pathlib').Path('{marker}').touch() or str\"",
+            "is not a supported type",
+        ),
+        ("Lisst[int]", "'Lisst' is not a supported type"),
+        ("Set[int]", "'Set' is not a supported type"),
+        ("str[int]", "'str' does not take type parameters"),
+    ],
+)
+def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
+    runner, tmp_path, type_declaration, expected
+):
+    """Step 3 of the issue reproduction: a bad type stops the deploy before cloning,
+    connecting to OpenStack or creating a server, and nothing in it is executed."""
+    marker = tmp_path / "executed"
+    catalog = _write_catalog(tmp_path, type_declaration.format(marker=marker))
+
+    with (
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as m_openstack,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as m_create,
+    ):
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--item-inputs",
+                "a=x",
+            ],
+            # Wide terminal so rich does not wrap the error panel mid-sentence.
+            env={"COLUMNS": "500"},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert f"Invalid catalogue entry for item 'typed-item' in {catalog}" in result.output
+    assert "input 'a'" in result.output
+    assert expected in result.output
+    assert "Supported inputSpec types" in result.output
+    assert not marker.exists()
+    m_clone.assert_not_called()
+    m_openstack.assert_not_called()
+    m_create.assert_not_called()
+
+
+def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
+    catalog = _write_catalog(tmp_path, "Optional[List[str]]")
+
+    with patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone:
+        m_clone.return_value = (0, "")
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--dry-run",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    m_clone.assert_called_once()
+
+
+def test_deploy_aborts_on_unusable_input_name_before_any_side_effect(runner, tmp_path):
+    """An input name pydantic refuses stops the deploy as a catalogue error, before
+    cloning: the early check builds the whole validation model, not just the types."""
+    catalog = _write_catalog(tmp_path, "str", input_name="model_config")
+
+    with (
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as m_openstack,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as m_create,
+    ):
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--item-inputs",
+                "model_config=x",
+            ],
+            env={"COLUMNS": "500"},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "Invalid catalogue entry for item 'typed-item'" in result.output
+    assert "input 'model_config' cannot be validated" in result.output
+    assert not isinstance(result.exception, TypeError)
+    m_clone.assert_not_called()
+    m_openstack.assert_not_called()
+    m_create.assert_not_called()
+
+
+def test_deploy_error_names_the_default_catalog(runner, tmp_path):
+    """Without --path-to-catalog the error names the downloaded catalogue file."""
+    catalog = yaml.safe_load(_write_catalog(tmp_path, "Set[int]").read_text())
+
+    with (
+        patch("ewccli.commands.hub.hub_command.download_items"),
+        patch(
+            "ewccli.commands.hub.hub_command.load_hub_items",
+            return_value=catalog["spec"]["items"],
+        ),
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+    ):
+        result = runner.invoke(
+            cli,
+            ["hub", "deploy", "typed-item", "--item-inputs", "a=x"],
+            env={"COLUMNS": "500", "EWC_CLI_PATH_TO_CATALOGUE": ""},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert (
+        f"for item 'typed-item' in {ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH}:"
+        in result.output
+    )
+    m_clone.assert_not_called()
 
 # -----------------------------
 # External IP override (issue #220)

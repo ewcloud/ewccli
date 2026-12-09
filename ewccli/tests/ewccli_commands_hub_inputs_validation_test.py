@@ -12,6 +12,7 @@ import pytest
 from pydantic import BaseModel
 
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
+from ewccli.commands.hub.hub_catalog_types import CatalogTypeError
 from ewccli.commands.hub.hub_command import validate_item_input_types
 from ewccli.commands.hub.hub_command import check_missing_required_inputs
 
@@ -398,3 +399,83 @@ def test_categorize_item_inputs_does_not_mutate_deploy_params():
     # The deploy subcommand's params must be untouched as well.
     deploy = next(p for p in ewc_hub_command.commands["deploy"].params)
     assert deploy.name == "extra_volume"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "__import__('pathlib').Path({marker!r}).touch() or str",
+        "str if __import__('pathlib').Path({marker!r}).touch() else int",
+        "List[\"__import__('pathlib').Path({marker!r}).touch() or str\"]",
+        "str.__class__",
+        "[str][0]",
+        "UnknownType",
+        "List[",
+        "Optional[int, str]",
+        "int[str]",
+    ],
+)
+def test_catalog_type_expressions_are_rejected_without_execution(tmp_path, expression):
+    marker = tmp_path / "executed"
+    schema = [{"name": "foo", "type": expression.format(marker=str(marker))}]
+
+    with pytest.raises(CatalogTypeError, match="input 'foo'"):
+        validate_item_input_types({"foo": "value"}, schema)
+
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "type_expr,value",
+    [
+        ("str", "text"),
+        ("int", 3),
+        ("float", 1.5),
+        ("bool", True),
+        ("Any", {"x": 1}),
+        ("List[str]", ["a"]),
+        ("Optional[List[str]]", None),
+        ("Union[str, int]", 2),
+        ("Dict[str, List[int]]", {"a": [1]}),
+        ("list[dict[str, int]]", [{"a": 1}]),
+        ("str | None", None),
+        ("str | int", 1),
+    ],
+)
+def test_supported_catalog_type_declarations(type_expr, value):
+    schema = [{"name": "foo", "type": type_expr}]
+    assert validate_item_input_types({"foo": value}, schema) == ""
+
+
+@pytest.mark.parametrize(
+    "type_expr,value",
+    [
+        ("Union[str, int]", []),
+        ("Dict[str, List[int]]", {"a": ["bad"]}),
+        ("list[dict[str, int]]", [{"a": "bad"}]),
+        ("str | None", []),
+    ],
+)
+def test_supported_catalog_types_still_enforce_validation(type_expr, value):
+    schema = [{"name": "foo", "type": type_expr}]
+    assert "expected type" in validate_item_input_types({"foo": value}, schema)
+
+
+def test_missing_type_is_a_catalog_error_not_a_key_error():
+    """Regression: a missing 'type' key used to raise a bare KeyError."""
+    with pytest.raises(CatalogTypeError, match="input 'foo' has no 'type'"):
+        validate_item_input_types({"foo": "x"}, [{"name": "foo"}])
+
+
+@pytest.mark.parametrize(
+    "name,message",
+    [
+        ("model_config", "input 'model_config' cannot be validated"),
+        ("model_dump", "input 'model_dump' cannot be validated"),
+        ("_port", "must not start with '_'"),
+    ],
+)
+def test_unusable_input_name_is_a_catalog_error_not_a_crash(name, message):
+    """Regression: these names crashed create_model or were never validated."""
+    with pytest.raises(CatalogTypeError, match=message):
+        validate_item_input_types({name: "x"}, [{"name": name, "type": "int"}])
