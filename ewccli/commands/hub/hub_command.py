@@ -11,7 +11,6 @@
 import os
 import sys
 import yaml
-import typing
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 import rich_click as click
@@ -22,6 +21,8 @@ from pydantic import ValidationError, create_model
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import download_items
+from ewccli.commands.hub.catalog_types import parse_catalog_type
+from ewccli.commands.hub.catalog_types import UnsupportedCatalogTypeError
 from ewccli.commands.hub.hub_utils import verify_item_is_deployable
 from ewccli.commands.hub.hub_utils import extract_annotations
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
@@ -165,6 +166,37 @@ def check_missing_required_inputs(
     return missing_keys
 
 
+def _collect_catalog_fields(
+    item_info_input_spec: List[Dict[str, str]],
+) -> Tuple[Dict[str, Tuple[Any, ...]], Dict[str, str], List[str]]:
+    """Translate catalog input entries into pydantic field specifications.
+
+    :returns: ``(fields, expected type strings, type definition errors)``.
+        Field tuples are ``(python type, ...)`` where ``...`` marks required.
+    """
+    fields: Dict[str, Tuple[Any, ...]] = {}
+    expected_types_map: Dict[str, str] = {}
+    type_errors: List[str] = []
+
+    for entry in item_info_input_spec:
+        name = entry.get("name")
+        type_expr = entry.get("type")
+        if not isinstance(name, str) or not name:
+            type_errors.append(f"catalog input has no valid 'name': {entry!r}")
+            continue
+
+        expected_types_map[name] = str(type_expr)  # Keep for error display
+        try:
+            py_type = parse_catalog_type(type_expr)
+        except UnsupportedCatalogTypeError as exc:
+            type_errors.append(f"{name}: {exc}")
+            continue
+
+        fields[name] = (py_type, ...)  # ... = required field
+
+    return fields, expected_types_map, type_errors
+
+
 def validate_item_input_types(  # noqa: CCR001
     parsed_inputs: Optional[Dict[str, str]],
     item_info_input_spec: Optional[List[Dict[str, str]]],
@@ -186,32 +218,19 @@ def validate_item_input_types(  # noqa: CCR001
     if not item_info_input_spec or not parsed_inputs:
         return ""
 
-    # # Prepare safe globals with all typing names
-    safe_globals = {k: getattr(typing, k) for k in dir(typing) if not k.startswith("_")}
-    safe_globals.update({"Any": Any})  # Add Any from builtins
-
     # Build a dict of pydantic fields: { field_name: (python_type, required) }
-    fields = {}
-    expected_types_map = {}  # Keep original type strings for error messages
-
-    for entry in item_info_input_spec:
-        name = entry["name"]
-        type_expr = entry["type"]
-        expected_types_map[name] = type_expr  # Save for later display
-
-        try:
-            py_type = eval(type_expr, safe_globals)
-        except Exception:
-            py_type = Any
-
-        fields[name] = (py_type, ...)  # ... = required field
+    fields, expected_types_map, type_errors = _collect_catalog_fields(
+        item_info_input_spec
+    )
+    if type_errors:
+        return "Invalid catalog input type definitions:\n  " + "\n  ".join(type_errors)
 
     # Create a dynamic Pydantic model
     dinamic_inputs = create_model("DynamicInputs", **fields)
 
     try:
         dinamic_inputs(**parsed_inputs)
-        return ""
+        validation_message = ""
 
     except ValidationError as e:
         # Build detailed error messages including expected type
@@ -222,7 +241,9 @@ def validate_item_input_types(  # noqa: CCR001
             expected_type = expected_types_map.get(err["loc"][0], "Unknown")
             error_lines.append(f"{loc}: {msg} (expected type: {expected_type})")
 
-        return "Invalid input types:\n  " + "\n  ".join(error_lines)
+        validation_message = "Invalid input types:\n  " + "\n  ".join(error_lines)
+
+    return validation_message
 
 
 def _is_chunk_separator(char: str, depth: int) -> bool:
