@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from click.testing import CliRunner
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from ewccli.profile import ProfileStore
 from ewccli.ewccli import cli
@@ -511,3 +511,177 @@ def test_deploy_error_names_the_default_catalog(runner, tmp_path):
         in result.output
     )
     m_clone.assert_not_called()
+
+# -----------------------------
+# External IP override (issue #220)
+# -----------------------------
+_CATALOG_KEY_UNSET = object()
+
+
+@pytest.fixture
+def hub_deploy_external_ip(runner, tmp_path, monkeypatch):
+    """Run ``hub deploy`` against a hermetic item and capture the server inputs.
+
+    The helper returned by the fixture accepts ``catalog_external_ip`` (the
+    item's ``ewccli.externalIP`` value), ``args`` (extra CLI flags) and ``env``
+    (environment variables) and returns ``(result, server_inputs)``.
+    """
+    monkeypatch.delenv("EWC_CLI_EXTERNAL_IP", raising=False)
+
+    source_dir = tmp_path / "item-source"
+    source_dir.mkdir()
+    (source_dir / "playbook.yml").write_text("---\n")
+
+    item = {
+        "version": "1.0.0",
+        "description": "Test item for external IP resolution",
+        "sources": [str(source_dir)],
+        "annotations": {
+            "others": "EWCCLI-compatible",
+            "technology": "Ansible Playbook",
+        },
+        "values": {
+            "inputSpec": [],
+            "osImageName": "Ubuntu-22.04",
+            "pathToMainFile": "playbook.yml",
+        },
+        "ewccli": {},
+    }
+
+    with (
+        patch("ewccli.commands.hub.hub_command.load_hub_items") as mock_load,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as mock_backend,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as mock_create,
+        patch(
+            "ewccli.commands.hub.hub_command.run_ansible_playbook_item"
+        ) as mock_ansible,
+    ):
+        mock_load.return_value = {"test-item": item}
+        mock_backend.return_value.connect.return_value = MagicMock()
+        mock_create.return_value = (
+            0,
+            "OK",
+            {
+                "internal_ip_machine": "10.0.0.5",
+                "external_ip_machine": None,
+                "normalized_image_name": "Ubuntu-22.04",
+            },
+        )
+        mock_ansible.return_value = (0, "OK")
+
+        def run(*, catalog_external_ip=_CATALOG_KEY_UNSET, args=(), env=None):
+            if catalog_external_ip is _CATALOG_KEY_UNSET:
+                item["ewccli"] = {}
+            else:
+                item["ewccli"] = {"externalIP": catalog_external_ip}
+
+            result = runner.invoke(
+                cli, ["hub", "deploy", "test-item", *args], env=env or {}
+            )
+            server_inputs = (
+                mock_create.call_args.kwargs["server_inputs"]
+                if mock_create.call_args
+                else None
+            )
+            return result, server_inputs
+
+        yield run
+
+
+def test_hub_deploy_help_exposes_external_ip_flags(runner):
+    result = runner.invoke(cli, ["hub", "deploy", "--help"])
+
+    assert result.exit_code == 0
+    assert "--no-external-ip" in result.output
+    assert "ewccli.externalIP" in result.output
+
+
+def test_hub_deploy_external_ip_flag_overrides_catalog(hub_deploy_external_ip):
+    """``--external-ip`` must win over a catalog with ``externalIP: false``."""
+    run = hub_deploy_external_ip
+    result, server_inputs = run(catalog_external_ip=False, args=("--external-ip",))
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is True
+    assert "You set the external IP to enabled" in result.output
+    assert "VM Login Info" in result.output
+
+
+def test_hub_deploy_no_external_ip_flag_overrides_catalog(hub_deploy_external_ip):
+    """``--no-external-ip`` must win over a catalog with ``externalIP: true``."""
+    run = hub_deploy_external_ip
+    result, server_inputs = run(catalog_external_ip=True, args=("--no-external-ip",))
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is False
+    assert "You set the external IP to disabled (no external IP)" in result.output
+    assert "No external IP requested" in result.output
+
+
+@pytest.mark.parametrize(
+    ("catalog_external_ip", "expected"),
+    [
+        (True, True),
+        (False, False),
+        (_CATALOG_KEY_UNSET, False),
+    ],
+    ids=["catalog-enabled", "catalog-disabled", "catalog-key-absent"],
+)
+def test_hub_deploy_without_flag_uses_catalog(
+    hub_deploy_external_ip, catalog_external_ip, expected
+):
+    """Without a user flag the catalog value is still honoured."""
+    run = hub_deploy_external_ip
+    result, server_inputs = run(catalog_external_ip=catalog_external_ip)
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is expected
+    # No user override means no warning about a conflicting recommendation.
+    assert "You set the external IP" not in result.output
+    # The final login message must reflect the effective value, not the raw flag.
+    assert ("VM Login Info" in result.output) is expected
+
+
+@pytest.mark.parametrize(
+    ("env_value", "catalog_external_ip", "expected"),
+    [
+        ("true", False, True),
+        ("false", True, False),
+    ],
+    ids=["env-enables", "env-disables"],
+)
+def test_hub_deploy_env_var_overrides_catalog(
+    hub_deploy_external_ip, env_value, catalog_external_ip, expected
+):
+    """``EWC_CLI_EXTERNAL_IP`` is applied after the catalog value."""
+    run = hub_deploy_external_ip
+    result, server_inputs = run(
+        catalog_external_ip=catalog_external_ip,
+        env={"EWC_CLI_EXTERNAL_IP": env_value},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is expected
+
+
+@pytest.mark.parametrize(
+    ("args", "env_value", "expected"),
+    [
+        (("--no-external-ip",), "true", False),
+        (("--external-ip",), "false", True),
+    ],
+    ids=["cli-disables-env-enables", "cli-enables-env-disables"],
+)
+def test_hub_deploy_explicit_flag_beats_env_var(
+    hub_deploy_external_ip, args, env_value, expected
+):
+    """An explicit CLI flag has the highest override precedence."""
+    run = hub_deploy_external_ip
+    result, server_inputs = run(
+        catalog_external_ip=not expected,
+        args=args,
+        env={"EWC_CLI_EXTERNAL_IP": env_value},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is expected

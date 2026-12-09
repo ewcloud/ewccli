@@ -67,7 +67,7 @@ def test_basic_server(conn, backend):
         status="ACTIVE",
         metadata={"deployed": "ewccli"},
         image={"id": "img1"},
-        flavor={"original_name": "vm.a6000.4"},
+        flavor={"original_name": "11cpu-64gbmem-h200.2g.35gb"},
         key_name="test-keypair",
         addresses={
             "private": [

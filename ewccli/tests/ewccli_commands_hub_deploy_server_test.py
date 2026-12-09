@@ -57,7 +57,7 @@ def clean_config(monkeypatch):
                 "CCI1": "Rocky-9.8-GPU",
             },
             "EUMETSAT": {
-                "WAW3-1": "Ubuntu 22.04 NVIDIA_AI",
+                "ECIS-R1": "Ubuntu 24.04 NV_GRID_Open",
             },
         },
     )
@@ -84,7 +84,7 @@ def test_find_latest_rocky8_cpu(finder, conn, monkeypatch):
         {"Rocky-8", "Rocky-9", "Ubuntu-22.04", "Ubuntu-24.04"},
     )
 
-    result = finder(None, conn, "Rocky-8", "EUMETSAT", "WAW3-1")
+    result = finder(None, conn, "Rocky-8", "EUMETSAT", "ECIS-R1")
     assert result == img_new.name
 
 
@@ -107,7 +107,7 @@ def test_find_latest_ubuntu_2204_cpu(finder, conn, monkeypatch):
         {"Rocky-8", "Rocky-9", "Ubuntu-22.04", "Ubuntu-24.04"},
     )
 
-    result = finder(None, conn, "Ubuntu-22.04", "EUMETSAT", "WAW3-1")
+    result = finder(None, conn, "Ubuntu-22.04", "EUMETSAT", "ECIS-R1")
     assert result == img2.name
 
 
@@ -141,15 +141,15 @@ def test_find_latest_rocky_gpu(finder, conn, monkeypatch):
 
 def test_find_latest_ubuntu_gpu(finder, conn, monkeypatch):
     now = datetime.now(timezone.utc)
-    img1 = FakeImage(name="Ubuntu 22.04 NVIDIA_AI", created_at=now - timedelta(days=1))
-    img2 = FakeImage(name="Ubuntu 22.04 NVIDIA_AI", created_at=now)
+    img1 = FakeImage(name="Ubuntu 24.04 NV_GRID_Open", created_at=now - timedelta(days=1))
+    img2 = FakeImage(name="Ubuntu 24.04 NV_GRID_Open", created_at=now)
 
     conn.compute.images.return_value = [img1, img2]
 
     # Correct GPU mapping shape
     monkeypatch.setattr(
         "ewccli.configuration.EWCCLIConfiguration.EWC_CLI_OS_GPU_IMAGES_SITE_MAP",
-        {"EUMETSAT": {"WAW3-1": "Ubuntu 22.04 NVIDIA_AI"}},
+        {"EUMETSAT": {"ECIS-R1": "Ubuntu 24.04 NV_GRID_Open"}},
     )
 
     monkeypatch.setattr(
@@ -160,9 +160,9 @@ def test_find_latest_ubuntu_gpu(finder, conn, monkeypatch):
     result = finder(
         None,
         conn,
-        prefix="Ubuntu 22.04 NVIDIA_AI",
+        prefix="Ubuntu 24.04 NV_GRID_Open",
         federee="EUMETSAT",
-        region="WAW3-1",
+        region="ECIS-R1",
     )
 
     assert result == img2.name
@@ -183,7 +183,7 @@ def test_no_matching_images(finder, conn, monkeypatch):
         {"Rocky-8", "Rocky-9", "Ubuntu-22.04", "Ubuntu-24.04"},
     )
 
-    assert finder(None, conn=conn, prefix="Rocky-8", federee="EUMETSAT", region="WAW3-1") is None
+    assert finder(None, conn=conn, prefix="Rocky-8", federee="EUMETSAT", region="ECIS-R1") is None
 
 
 # Pydantic models
@@ -354,18 +354,18 @@ def test_exact_cpu_match(monkeypatch):
 def test_normalize_ubuntu_timestamp(monkeypatch):
     # Patch CPU map
     monkeypatch.setattr(
-        ewc_hub_config, "EWC_CLI_CPU_IMAGES", {"EUMETSAT": {"WAW3-1": "Ubuntu-24.04"}}
+        ewc_hub_config, "EWC_CLI_CPU_IMAGES", {"EUMETSAT": {"ECIS-R1": "Ubuntu-24.04"}}
     )
 
     # Patch GPU map (required!)
     monkeypatch.setattr(
         ewc_hub_config,
         "EWC_CLI_OS_GPU_IMAGES_SITE_MAP",
-        {"EUMETSAT": {"WAW3-1": "Ubuntu-22.04-NVIDIA_AI"}},
+        {"EUMETSAT": {"ECIS-R1": "Ubuntu 24.04 NV_GRID_Open"}},
     )
 
     normalized, exact = normalize_os_image(
-        "Ubuntu-24.04-20251107141503", "EUMETSAT", "WAW3-1"
+        "Ubuntu-24.04-20251107141503", "EUMETSAT", "ECIS-R1"
     )
 
     assert normalized == "Ubuntu-24.04"
@@ -379,11 +379,11 @@ def test_eumetsat_translate_generic_gpu(monkeypatch):
     monkeypatch.setattr(
         ewc_hub_config,
         "EWC_CLI_OS_GPU_IMAGES_SITE_MAP",
-        {"EUMETSAT": {"WAW3-1": "Ubuntu-22.04-NVIDIA_AI"}},
+        {"EUMETSAT": {"ECIS-R1": "Ubuntu 24.04 NV_GRID_Open"}},
     )
 
-    normalized, exact = normalize_os_image("Ubuntu-22.04-GPU", "EUMETSAT", "WAW3-1")
-    assert normalized == "Ubuntu-22.04-NVIDIA_AI"
+    normalized, exact = normalize_os_image("Ubuntu-24.04-GPU", "EUMETSAT", "ECIS-R1")
+    assert normalized == "Ubuntu 24.04 NV_GRID_Open"
     assert exact is True
 
 
@@ -423,8 +423,8 @@ def test_unknown_image(monkeypatch):
     monkeypatch.setattr(
         ewc_hub_config,
         "EWC_CLI_OS_GPU_IMAGES_SITE_MAP",
-        {"EUMETSAT": {"WAW3-1": "Ubuntu-22.04-NVIDIA_AI"}},
+        {"EUMETSAT": {"ECIS-R1": "Ubuntu 24.04 NV_GRID_Open"}},
     )
-    normalized, exact = normalize_os_image("NotAnImage", "EUMETSAT", "WAW3-1")
+    normalized, exact = normalize_os_image("NotAnImage", "EUMETSAT", "ECIS-R1")
     assert normalized is None
     assert exact is False

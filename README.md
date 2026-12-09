@@ -25,39 +25,51 @@
   <summary>Table of Contents</summary>
   <ol>
     <li><a href="#introduction">Introduction</a></li>
-    <li><a href="#prerequisties">Prerequisites</a>
+    <li><a href="#prerequisites">Prerequisites</a>
       <ul>
         <li><a href="#openstack-inputs">Openstack Inputs</a></li>
       </ul>
     </li>
-    <li><a href="#installing">Installing</a></li>
+    <li><a href="#installing">Installing</a>
       <ul>
         <li><a href="#installing-with-pip-from-pypi">Installing with PIP from PyPI</a></li>
         <li><a href="#installing-with-conda-from-conda-forge">Installing with conda from conda-forge</a></li>
         <li><a href="#installing-from-source">Installing from source</a></li>
         <li><a href="#installing-in-a-container">Installing in a container</a></li>
       </ul>
+    </li>
     <li><a href="#getting-started">Getting started</a></li>
     <li><a href="#login-to-prepare-the-environment">Login to prepare the environment</a></li>
     <li><a href="#list-items-in-the-catalog">List Items in the catalog</a></li>
     <li><a href="#deploy-items-from-the-catalog">Deploy Items from the catalog</a></li>
-    <li><a href="#test-items-unreleased-or-from-private-sources">Test Items unreleased or from private sources</a></li>
+    <li><a href="#command-line-flags-and-override-precedence">Command-line flags and override precedence</a>
+      <ul>
+        <li><a href="#common-flags">Common flags</a></li>
+        <li><a href="#override-precedence">Override precedence</a></li>
+        <li><a href="#examples">Examples</a></li>
+      </ul>
+    </li>
+    <li><a href="#external-ip-override-fix-issue-220">External IP override fix (issue 220)</a></li>
+    <li><a href="#test-items-unreleased-or-from-private-sources">Test Items unreleased or from private sources</a>
       <ul>
         <li><a href="#preparing-a-test">Preparing a test</a></li>
         <li><a href="#running-a-test">Running a test</a></li>
       </ul>
-    <li><a href="#Backends">Deploy a custom Item</a></li>
+    </li>
+    <li><a href="#backends">Backends</a>
       <ul>
-        <li><a href="#Openstack">Openstack</a></li>
-        <li><a href="#Ansible">Ansible</a></li>
-        <li><a href="#Terraform">Terraform</a></li>
-        <li><a href="#Kubernetes">Kubernetes</a></li>
+        <li><a href="#openstack">Openstack</a></li>
+        <li><a href="#ansible">Ansible</a></li>
+        <li><a href="#terraform">Terraform</a></li>
+        <li><a href="#kubernetes">Kubernetes</a></li>
       </ul>
-    <li><a href="#sw-bill-of-materials-(sbom)">SW Bill of Materials</a></li>
+    </li>
+    <li><a href="#sw-bill-of-materials-sbom">SW Bill of Materials</a>
       <ul>
         <li><a href="#dependencies">Dependencies</a></li>
-        <li><a href="#build/edit/test-dependencies">Build/Edit/Test Dependencies</a></li>
+        <li><a href="#buildedittest-dependencies">Build/Edit/Test Dependencies</a></li>
       </ul>
+    </li>
     <li><a href="#changelog">Changelog</a></li>
     <li><a href="#contributing">Contributing</a></li>
     <li><a href="#development">Development</a></li>
@@ -68,6 +80,7 @@
     <li><a href="#code-unittesting">Code Unittesting</a></li>
     <li><a href="#coverage-reporting">Coverage Reporting</a></li>
     <li><a href="#documenting">Documenting</a></li>
+    <li><a href="#releasing-to-package-registries">Releasing to Package Registries</a></li>
     <li><a href="#copyright-and-license">Copyright and License</a></li>
     <li><a href="#authors">Authors</a></li>
   </ol>
@@ -195,10 +208,13 @@ ewc login
 
 IMPORTANT:
 
-- EWC CLI uses the following order of importance:
-    - env variables
-    - cli config
-    - any other config (e.g. Openstack cloud.yaml or Kubernetes `kubeconfig` file)
+- For credentials and profile settings, EWC CLI uses the following order of importance:
+    - env variables (for example `OS_APPLICATION_CREDENTIAL_ID` / `OS_APPLICATION_CREDENTIAL_SECRET`)
+    - CLI config (the saved profile under `~/.ewccli/profiles`)
+    - any other config (e.g. OpenStack `clouds.yaml` or Kubernetes `kubeconfig` file)
+- For deployment flags and item settings, the precedence is different: explicit
+  command-line flags win over environment variables, which win over catalog
+  values. See [Override precedence](#override-precedence).
 
 All your profiles are saved under `~/.ewccli/profiles`
 
@@ -235,6 +251,161 @@ ewc hub deploy ITEM
 ```
 where ITEM is taken from `ewc hub list` command under Item column.
 
+## Command-line flags and override precedence
+
+Every command supports `-h` / `--help`. For the authoritative and up-to-date
+list of options, run:
+
+```bash
+ewc hub deploy --help
+ewc infra create --help
+```
+
+Most flags also have an equivalent `EWC_CLI_*` environment variable, which is
+useful in CI jobs and scripts.
+
+### Common flags
+
+| Flag | Environment variable | Applies to | What it does |
+|------|----------------------|------------|--------------|
+| `--server-name` | `EWC_CLI_SERVER_NAME` | `hub deploy` | Name of the target VM (defaults to the item name). |
+| `--profile` | `EWC_CLI_LOGIN_PROFILE` | `hub deploy`, `infra` | Selects a saved profile from `~/.ewccli/profiles`. For `infra`, put it before the subcommand: `ewc infra --profile NAME create ...`. |
+| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. |
+| `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
+| `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
+| `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
+| `--networks`, `-n` | `EWC_CLI_OPENSTACK_NETWORKS` | `hub deploy`, `infra create` | Selects OpenStack networks. |
+| `--security-groups`, `-sg` | `EWC_CLI_OPENSTACK_SECURITY_GROUPS` | `hub deploy`, `infra create` | Overrides the catalog `values.osSecurityGroups`. |
+| `--keypair-name`, `-kp` | `EWC_CLI_OPENSTACK_KEYPAIR_NAME` | `hub deploy`, `infra create` | Selects the OpenStack keypair (default: `<user>-ewccli-keypair`). |
+| `--root-volume` | — | `hub deploy`, `infra create` | Root disk size in GB when boot-from-volume is enabled (default: 50). |
+| `--extra-volume` | — | `hub deploy`, `infra create` | Attaches an additional disk of the given size in GB; can be repeated. |
+| `--dry-run` | `EWC_CLI_DRY_RUN` | `hub deploy`, `infra create` | Simulates the operation without making changes in the cloud. |
+| `--force` | `EWC_CLI_FORCE` | `hub deploy`, `infra create` | Forces refresh/recreation of resources such as the cloned item sources. |
+| `--path-to-catalog` | `EWC_CLI_PATH_TO_CATALOGUE` | `hub` (group) | Uses a custom catalog file. It must be placed **before** `list`, `show` or `deploy`. |
+
+Notes on multi-value flags:
+
+- On the command line, repeat the flag: `--security-groups default --security-groups ssh`.
+- In environment variables, use comma-separated values:
+  `EWC_CLI_OPENSTACK_SECURITY_GROUPS=default,ssh`.
+
+### Override precedence
+
+For `hub deploy`, settings are resolved in this order, highest priority first:
+
+1. Flags you pass explicitly, for example `--flavour-name` or `--external-ip`.
+2. Matching `EWC_CLI_*` environment variables.
+3. Item metadata in the catalog (`values.*` and `ewccli.*`).
+4. EWC CLI built-in defaults (for example, a 50 GB root volume and the
+   `<user>-ewccli-keypair` keypair).
+
+What this means in practice:
+
+- Either `--external-ip` or `--no-external-ip` always overrides
+  `ewccli.externalIP` in the catalog. If you pass neither, the catalog value
+  is used; if the catalog does not define the key, no public IP is requested.
+- `--flavour-name`, `--image-name` and `--security-groups` override the
+  corresponding `values.osFlavorName`, `values.osImageName` and
+  `values.osSecurityGroups` catalog values. A warning panel is shown when
+  your choice differs from the flavour, security groups or external IP
+  recommended by the item.
+- Values supplied with `--item-inputs` override the defaults declared in
+  `values.inputSpec`. Inputs without a default must be supplied by the user.
+- For `infra create` there is no catalog, so an unspecified external IP flag
+  means no public IP.
+- Credentials follow the separate rules described in
+  [Login to prepare the environment](#login-to-prepare-the-environment):
+  `OS_APPLICATION_CREDENTIAL_*` variables and `clouds.yaml` can take
+  precedence over values given to `ewc login`.
+
+### Examples
+
+Deploy an item with the defaults recommended by the catalog:
+
+```bash
+ewc hub deploy ecmwf-data-flavour
+ewc hub deploy ecmwf-data-flavour --profile my-profile --server-name TOTO
+```
+
+Override the catalog recommendation for the public IP (this is the behavior
+fixed on the `fix-floating-ip` branch):
+
+```bash
+# The catalog may say externalIP: false; this still requests a floating IP
+ewc hub deploy ecmwf-data-flavour --server-name TOTO --external-ip
+
+# Explicitly keep a VM private, even if the catalog requests a public IP
+ewc hub deploy my-item --no-external-ip
+
+# The same setting via environment variable (an explicit CLI flag still wins)
+EWC_CLI_EXTERNAL_IP=true ewc hub deploy ecmwf-data-flavour --server-name TOTO
+```
+
+Override image, flavour, network and disk settings:
+
+```bash
+ewc hub deploy my-item \
+  --image-name "Ubuntu 24.04" \
+  --flavour-name 8cpu-16gbmem \
+  --security-groups default --security-groups ssh \
+  --networks my-network \
+  --root-volume 100 \
+  --extra-volume 50 --extra-volume 100 \
+  --keypair-name my-keypair
+```
+
+Provide item inputs on the command line or via an environment variable:
+
+```bash
+ewc hub deploy my-item \
+  --item-inputs key1=value1 \
+  --item-inputs retries=3 \
+  --item-inputs "names=['a', 'b']"
+
+EWC_CLI_ITEM_INPUTS="key1=value1,retries=3,names=['a', 'b']" ewc hub deploy my-item
+```
+
+Use a custom catalog, simulate a deployment, or create a plain VM without an
+item:
+
+```bash
+ewc hub --path-to-catalog ./custom_catalog.yaml list
+ewc hub --path-to-catalog ./custom_catalog.yaml show my-item
+ewc hub --path-to-catalog ./custom_catalog.yaml deploy my-item --external-ip
+
+ewc hub deploy my-item --dry-run
+
+ewc infra --profile my-profile create my-vm --external-ip
+ewc infra create private-vm --no-external-ip
+```
+
+## External IP override fix (issue 220)
+
+[Issue #220](https://github.com/ewcloud/ewccli/issues/220) reported that
+`ewc hub deploy ... --external-ip` was silently ignored when an item defined
+`ewccli.externalIP: false` (for example `ecmwf-data-flavour`), and that there
+was no way to turn off a catalog-requested public IP from the command line.
+In versions 0.9.3 and 0.10.0 the catalog value was applied after the CLI
+value, so the catalog always won — including over `EWC_CLI_EXTERNAL_IP`.
+
+The current `fix-floating-ip` branch fixes this by resolving the flag first
+and falling back to the catalog only when the user did not pass a flag:
+
+- `--external-ip` (or `EWC_CLI_EXTERNAL_IP=true`) now enables a floating IP
+  even when the catalog says `externalIP: false`.
+- `--no-external-ip` (or `EWC_CLI_EXTERNAL_IP=false`) now disables it even
+  when the catalog says `externalIP: true`.
+- If neither form is given, the catalog value is still honoured; items
+  without `ewccli.externalIP` remain private by default.
+- A warning panel is printed when your explicit choice differs from the item
+  recommendation.
+- `ewc infra create` is unaffected: omitting the flag means no external IP.
+
+This fix is implemented in this checkout on branch `fix-floating-ip`
+(commit `9153140`). It is **not** part of the 0.10.0 release; it becomes
+available in a released version once the branch is merged and released. To
+get the corrected behavior before then, use this branch.
+
 ## Test Items unreleased or from private sources
 
 If you would like to test the deployment of:
@@ -257,7 +428,7 @@ Create a local catalogue file, named `./custom_catalog.yaml`, with the complete 
 ![Item Metadata Excerpt, published on GitHub](https://raw.githubusercontent.com/ewcloud/ewccli/main/images/item-metadata-excerpt.png)
 
 Attributes of particular interest during Item development and testing include:
-- `ewccli.externalIP` is a flag used to assign a public floating IP address to the target VM
+- `ewccli.externalIP` requests a public floating IP address for the target VM. Passing `--external-ip` or `--no-external-ip` on the command line overrides this catalog value; see [Command-line flags and override precedence](#command-line-flags-and-override-precedence) and [issue #220](#external-ip-override-fix-issue-220).
 - `sources`, which can be:
     - Public GIT repository URI
     - Absolute path to a local directory with the Item. The path needs to point to an existing non-empty directory
@@ -266,7 +437,7 @@ Attributes of particular interest during Item development and testing include:
     - The full name of one of the OpenStack image listed on the [EWC Knowledge Base](https://confluence.ecmwf.int/x/pU2xG)
     - The short name of the the OpenStack image; the EWCCLI will auto-resolve to the latest available minor version for the specified operative system
 - `values.osFlavorName` is the OpenStack flavor (e.g. `4cpu-4gbmem`) used as default for the target VM during deployment of an hub item; it can be overridden with the `--flavour-name` CLI flag. If omitted, the federee/region default flavour is used.
-- `values.osSecurityGroups` is a list of OpenStack Security Groups assigned to the target VM such that network traffic can reach it on certain ports.
+- `values.osSecurityGroups` is a list of OpenStack Security Groups assigned to the target VM such that network traffic can reach it on certain ports. It can be overridden with the `--security-groups` CLI flag.
 - `values.pathToMainFile` is the relative path to your directory or repository
 - `values.pathToRequirementsFile` is the relative path to your directory or repository
 
@@ -297,16 +468,20 @@ The following are catalogue errors too:
 - an input `name` that the EWCCLI cannot validate: one starting with `_`, or one that pydantic refuses as a field name, such as `model_config` or `model_dump`.
 
 ### Running a test
-Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed:
+Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed. Note that `--path-to-catalog` is a `hub` group option, so it goes before the subcommand, and `show`/`deploy` require the item name:
 
 ```bash
-ewc hub --path-to-catalog ./custom_catalog.yaml list|show|deploy
+ewc hub --path-to-catalog ./custom_catalog.yaml list
+ewc hub --path-to-catalog ./custom_catalog.yaml show my-item
+ewc hub --path-to-catalog ./custom_catalog.yaml deploy my-item
 ```
+
+You can combine it with any of the flags described above, for example:
+
 ```bash
-ewc hub --path-to-catalog ./custom_catalog.yaml show
-```
-```bash
-ewc hub --path-to-catalog ./custom_catalog.yaml deploy
+ewc hub --path-to-catalog ./custom_catalog.yaml deploy my-item \
+  --external-ip \
+  --item-inputs key1=value1
 ```
 
 ## Backends
