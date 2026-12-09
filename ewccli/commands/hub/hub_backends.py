@@ -13,6 +13,7 @@ import socket
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 from typing import Tuple, Optional, Dict
 
 import requests
@@ -472,7 +473,9 @@ def run_ansible_item(  # noqa: CFQ002
     else:
         machine_ips = [ip_machine]
 
-    hosts_file_name = f"hosts-{item}.ini"
+    # The item key comes from the catalogue: encode it so the inventory
+    # always stays one file inside the item directory.
+    hosts_file_name = f"hosts-{quote(item, safe='')}.ini"
     hosts_file_path = f"{working_directory_path}/{hosts_file_name}"
     _LOGGER.debug(f"Saving {hosts_file_name} file to {hosts_file_path}")
 
@@ -533,26 +536,6 @@ def run_ansible_item(  # noqa: CFQ002
         extra_vars=extra_vars,
         env=env,
     )
-
-
-def run_post_ansible_operations(
-    item: str,
-    command_path: str,
-    repo_name: str,
-    server_name: str,
-    internal_ip_machine: str,
-) -> None:
-    """Run post ansible operation if something goes wrong."""
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{command_path}/{repo_name}/{hosts_file_name}"
-
-    inventory_content = f"[{server_name}]\n"
-    inventory_content += "\n".join([internal_ip_machine]) + "\n\n"
-
-    _LOGGER.debug(f"Post run inventory content {inventory_content}")
-
-    with open(hosts_file_path, "w") as f:
-        f.write(inventory_content)
 
 
 def run_ansible_playbook_item(  # noqa: CFQ002

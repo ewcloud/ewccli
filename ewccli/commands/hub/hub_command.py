@@ -27,6 +27,7 @@ from ewccli.commands.hub.hub_utils import extract_annotations
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
 from ewccli.commands.hub.hub_utils import classify_source
 from ewccli.commands.hub.hub_utils import resolve_item_cache_paths
+from ewccli.commands.hub.hub_utils import resolve_ansible_item_files
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
@@ -619,6 +620,13 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             f"The item {item} uses {HubItemTechnologyAnnotation.ANSIBLE.value} techonology."
         )
 
+        # Check the catalogue paths before any cloud resource is created.
+        main_file_path, requirements_file_path = resolve_ansible_item_files(
+            item=item,
+            item_info_values=item_info_values,
+            working_directory_path=working_directory_path,
+        )
+
         application_credential_id = cli_profile.application_credential_id
         application_credential_secret = cli_profile.application_credential_secret
 
@@ -872,27 +880,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             )
             # Exit with a non-zero status
             sys.exit(1)
-
-        # Install requirements for ansible playbook
-        requirements_file_relative_path = item_info_values.get(
-            HubItemCLIKeys.PATH_TO_REQUIREMENTS_FILE.value, "requirements.yml"
-        )
-
-        # Run main ansible playbook
-        main_file_relative_path = item_info_values.get(
-            HubItemCLIKeys.PATH_TO_MAIN_FILE.value
-        )
-
-        if not main_file_relative_path:
-            raise ClickException(
-                f"{HubItemCLIKeys.PATH_TO_MAIN_FILE.value} key for {item} is not set."
-                " The Ansible playbook item cannot be installed."
-            )
-
-        main_file_path = f"{working_directory_path}/{main_file_relative_path}"
-        requirements_file_path = (
-            f"{working_directory_path}/{requirements_file_relative_path}"
-        )
 
         ansible_status_code, ansible_message = run_ansible_playbook_item(
             item=item,

@@ -381,3 +381,36 @@ def test_inaccessible_source_creates_no_directories(tmp_path, monkeypatch):
     )
     assert rc != 0
     assert not out.exists()
+
+
+@pytest.mark.parametrize("item", ["../../escape", "a/b", ".."])
+def test_inventory_stays_inside_item_directory(tmp_path, monkeypatch, item):
+    """The catalogue item key cannot place the inventory outside the item."""
+    from unittest.mock import MagicMock
+
+    work = tmp_path / "work" / "item"
+    work.mkdir(parents=True)
+    monkeypatch.setattr(hub_backends, "wait_for_ssh_ready", lambda *_, **__: True)
+    monkeypatch.setattr(
+        hub_backends.ansible_backend, "install_ansible_roles", lambda **__: (0, "")
+    )
+    run_live = MagicMock(return_value=0)
+    monkeypatch.setattr(hub_backends.ansible_backend, "run_ansible_live", run_live)
+
+    rc = hub_backends.run_ansible_item(
+        item=item,
+        item_inputs=None,
+        server_name="server",
+        ip_machine="10.0.0.5",
+        username="cloud-user",
+        main_file_path=str(work / "main.yml"),
+        requirements_file_path=str(work / "requirements.yml"),
+        working_directory_path=str(work),
+        ssh_private_key_path=str(tmp_path / "key"),
+    )
+
+    assert rc == 0
+    inventory = Path(run_live.call_args.kwargs["cmdline"][2])
+    assert inventory.parent == work
+    assert inventory.read_text() == "[server]\n10.0.0.5\n\n"
+    assert sorted(p.name for p in tmp_path.rglob("hosts-*")) == [inventory.name]

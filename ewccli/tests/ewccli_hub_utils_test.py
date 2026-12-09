@@ -16,7 +16,9 @@ from ewccli.commands.hub.hub_utils import ensure_inside
 from ewccli.commands.hub.hub_utils import github_repo_name
 from ewccli.commands.hub.hub_utils import is_github_https_url
 from ewccli.commands.hub.hub_utils import is_valid_path_component
+from ewccli.commands.hub.hub_utils import resolve_ansible_item_files
 from ewccli.commands.hub.hub_utils import resolve_item_cache_paths
+from ewccli.commands.hub.hub_utils import resolve_item_file
 
 SOURCE = "https://github.com/org/repo"
 
@@ -151,3 +153,47 @@ def test_invalid_repo_name_from_url_is_rejected(tmp_path, source):
     with pytest.raises(ClickException, match="Invalid repository"):
         resolve_item_cache_paths("item", "1.0.0", source, tmp_path)
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "   ", 3, "/abs/main.yml", "../x.yml", "a/../../x.yml", ".", "a\0b"],
+)
+def test_resolve_item_file_rejects_paths_leaving_the_item(tmp_path, value):
+    with pytest.raises(ClickException, match="pathToMainFile"):
+        resolve_item_file(str(tmp_path), value, key="pathToMainFile")
+
+
+def test_resolve_item_file_rejects_symlink_escape(tmp_path):
+    item = tmp_path / "item"
+    item.mkdir()
+    (tmp_path / "outside").mkdir()
+    (item / "link").symlink_to(tmp_path / "outside", target_is_directory=True)
+    with pytest.raises(ClickException, match="inside the item directory"):
+        resolve_item_file(str(item), "link/main.yml", key="pathToMainFile")
+
+
+def test_resolve_item_file_accepts_nested_and_internal_symlink(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "main.yml").write_text("---\n")
+    (tmp_path / "alias.yml").symlink_to(tmp_path / "a" / "main.yml")
+    assert resolve_item_file(
+        str(tmp_path), "a/main.yml", key="k", must_exist=True
+    ) == str(tmp_path / "a" / "main.yml")
+    assert resolve_item_file(
+        str(tmp_path), "alias.yml", key="k", must_exist=True
+    ) == str(tmp_path / "alias.yml")
+    with pytest.raises(ClickException, match="no such file"):
+        resolve_item_file(str(tmp_path), "a", key="k", must_exist=True)
+
+
+def test_ansible_item_files_skip_existence_without_clone(tmp_path):
+    """In dry-run the clone is skipped; containment is still checked."""
+    missing = str(tmp_path / "not-cloned")
+    main, requirements = resolve_ansible_item_files(
+        "item", {"pathToMainFile": "main.yml"}, missing
+    )
+    assert main == f"{missing}/main.yml"
+    assert requirements == f"{missing}/requirements.yml"
+    with pytest.raises(ClickException, match="pathToMainFile"):
+        resolve_ansible_item_files("item", {"pathToMainFile": "../x.yml"}, missing)

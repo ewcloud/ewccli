@@ -115,6 +115,7 @@ spec:
         technology: Ansible Playbook
       values:
         inputSpec: []
+        pathToMainFile: playbook.yml
       ewccli: {}
 """
     )
@@ -599,3 +600,120 @@ def test_deploy_inaccessible_source_is_a_click_error(runner, tmp_path, monkeypat
     assert "accessible" in result.output
     create.assert_not_called()
     assert not (tmp_path / "outputs").exists()
+
+
+# -----------------------------
+# Catalogue file paths are confined to the item directory (#231)
+# -----------------------------
+@pytest.fixture
+def hub_deploy_local_item(runner, tmp_path):
+    """Deploy a local-directory item with custom ``values``.
+
+    Returns a helper ``run(values, args=())`` giving
+    ``(result, create_server_mock, ansible_mock)``.
+    """
+    source_dir = tmp_path / "item-source"
+    (source_dir / "playbooks").mkdir(parents=True)
+    (source_dir / "playbooks" / "main.yml").write_text("---\n")
+    (source_dir / "requirements.yml").write_text("---\n")
+    outside = tmp_path / "outside.yml"
+    outside.write_text("---\n")
+    (source_dir / "escape.yml").symlink_to(outside)
+
+    with (
+        patch("ewccli.commands.hub.hub_command.load_hub_items") as mock_load,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as mock_backend,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as mock_create,
+        patch(
+            "ewccli.commands.hub.hub_command.run_ansible_playbook_item"
+        ) as mock_ansible,
+    ):
+        mock_backend.return_value.connect.return_value = MagicMock()
+        mock_create.return_value = (
+            0,
+            "OK",
+            {
+                "internal_ip_machine": "10.0.0.5",
+                "external_ip_machine": None,
+                "normalized_image_name": "Ubuntu-22.04",
+            },
+        )
+        mock_ansible.return_value = (0, "OK")
+
+        def run(values, args=()):
+            mock_load.return_value = {
+                "test-item": {
+                    "version": "1.0.0",
+                    "description": "Test item for catalogue file paths",
+                    "sources": [str(source_dir)],
+                    "annotations": {
+                        "others": "EWCCLI-compatible",
+                        "technology": "Ansible Playbook",
+                    },
+                    "values": {"inputSpec": [], "osImageName": "Ubuntu-22.04", **values},
+                    "ewccli": {},
+                }
+            }
+            result = runner.invoke(cli, ["hub", "deploy", "test-item", *args])
+            return result, mock_create, mock_ansible
+
+        yield run, source_dir
+
+
+@pytest.mark.parametrize(
+    "key", ["pathToMainFile", "pathToRequirementsFile"]
+)
+@pytest.mark.parametrize(
+    "value",
+    ["../outside.yml", "playbooks/../../outside.yml", "/etc/passwd", "escape.yml", "", "a\0b"],
+)
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_item_file_outside_item_is_rejected(hub_deploy_local_item, key, value, dry_run):
+    """Paths leaving the item are refused before any cloud resource is created."""
+    run, _ = hub_deploy_local_item
+    values = {"pathToMainFile": "playbooks/main.yml", key: value}
+    result, create, ansible = run(values, args=("--dry-run",) if dry_run else ())
+    assert result.exit_code == 1
+    assert key in result.output
+    create.assert_not_called()
+    ansible.assert_not_called()
+
+
+def test_missing_main_file_is_rejected_before_server(hub_deploy_local_item):
+    run, _ = hub_deploy_local_item
+    result, create, ansible = run({"pathToMainFile": "playbooks/missing.yml"})
+    assert result.exit_code == 1
+    assert "pathToMainFile" in result.output
+    create.assert_not_called()
+
+
+def test_unset_main_file_is_rejected_before_server(hub_deploy_local_item):
+    run, _ = hub_deploy_local_item
+    result, create, ansible = run({})
+    assert result.exit_code == 1
+    assert "pathToMainFile" in result.output
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "values,main,requirements",
+    [
+        ({"pathToMainFile": "playbooks/main.yml"}, "playbooks/main.yml", "requirements.yml"),
+        (
+            {
+                "pathToMainFile": "./playbooks/main.yml",
+                "pathToRequirementsFile": "playbooks/../requirements.yml",
+            },
+            "playbooks/main.yml",
+            "playbooks/../requirements.yml",
+        ),
+    ],
+)
+def test_nested_item_files_are_accepted(hub_deploy_local_item, values, main, requirements):
+    run, source_dir = hub_deploy_local_item
+    result, create, ansible = run(values)
+    assert result.exit_code == 0, result.output
+    create.assert_called_once()
+    kwargs = ansible.call_args.kwargs
+    assert kwargs["main_file_path"] == str(source_dir / main)
+    assert kwargs["requirements_file_path"] == str(source_dir / requirements)

@@ -16,6 +16,7 @@ from urllib.parse import quote, urlparse
 import rich_click as click
 from rich.console import Console
 
+from ewccli.enums import HubItemCLIKeys
 from ewccli.enums import HubItemTechnologyAnnotation
 from ewccli.logger import get_logger
 
@@ -255,3 +256,94 @@ def resolve_item_cache_paths(
     return ItemCachePaths(
         command_path=command_path, repo_name=repo_name, repo_path=repo_path
     )
+
+
+def _check_item_relative_path(
+    base: Path, relative_path: object, must_exist: bool
+) -> None:
+    """Check that a catalogue path points to a file inside the item directory.
+
+    :param base: Item directory.
+    :param relative_path: Path taken from the catalogue.
+    :param must_exist: When True, the path must be an existing file.
+    :raises ValueError: If the path is empty, absolute, contains a NUL byte,
+        resolves to or outside the item directory, or does not exist when
+        required.
+    """
+    if not isinstance(relative_path, str) or not relative_path.strip():
+        raise ValueError("expected a non-empty path relative to the item directory.")
+    if "\0" in relative_path:
+        raise ValueError("the path must not contain NUL bytes.")
+    if Path(relative_path).is_absolute():
+        raise ValueError("expected a path relative to the item directory.")
+
+    target = base / relative_path
+    try:
+        ensure_inside(target, base)
+    except ValueError:
+        raise ValueError(
+            "the path must stay inside the item directory"
+            " (through '..' or a symlink it leads outside of it)."
+        ) from None
+    if must_exist and not target.is_file():
+        raise ValueError("no such file in the item directory.")
+
+
+def resolve_item_file(
+    working_directory: str, relative_path: object, key: str, must_exist: bool = False
+) -> str:
+    """Resolve a catalogue file path, confined to the item directory.
+
+    :param working_directory: Item directory (clone or local source).
+    :param relative_path: Path taken from the catalogue.
+    :param key: Catalogue key the path comes from, used in error messages.
+    :param must_exist: When True, the path must be an existing file.
+    :returns: The path joined to the item directory.
+    :raises click.ClickException: If the path is not confined to the item.
+    """
+    base = Path(working_directory)
+    try:
+        _check_item_relative_path(base.resolve(), relative_path, must_exist)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(f"Invalid {key} {relative_path!r}: {exc}") from exc
+    return str(base / str(relative_path))
+
+
+def resolve_ansible_item_files(
+    item: str, item_info_values: Dict[str, object], working_directory_path: str
+) -> Tuple[str, str]:
+    """Resolve the playbook and role requirements files of an Ansible item.
+
+    :param item: Item key from the catalogue.
+    :param item_info_values: ``values`` section of the item metadata.
+    :param working_directory_path: Item directory (clone or local source).
+    :returns: Tuple of (playbook path, requirements file path).
+    :raises click.ClickException: If the playbook is not set, or a path is
+        not confined to the item directory.
+    """
+    main_key = HubItemCLIKeys.PATH_TO_MAIN_FILE.value
+    requirements_key = HubItemCLIKeys.PATH_TO_REQUIREMENTS_FILE.value
+
+    main_file_relative_path = item_info_values.get(main_key)
+    if not main_file_relative_path:
+        raise click.ClickException(
+            f"{main_key} key for {item} is not set."
+            " The Ansible playbook item cannot be installed."
+        )
+
+    requirements_file_relative_path = item_info_values.get(requirements_key)
+    if requirements_file_relative_path is None:
+        requirements_file_relative_path = "requirements.yml"
+
+    # The clone is skipped in dry-run mode: the playbook can only be required
+    # to exist when the item directory is there.
+    main_file_path = resolve_item_file(
+        working_directory_path,
+        main_file_relative_path,
+        key=main_key,
+        must_exist=Path(working_directory_path).is_dir(),
+    )
+    requirements_file_path = resolve_item_file(
+        working_directory_path, requirements_file_relative_path, key=requirements_key
+    )
+    return main_file_path, requirements_file_path
