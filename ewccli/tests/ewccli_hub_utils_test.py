@@ -13,6 +13,8 @@ import pytest
 from click import ClickException
 
 from ewccli.commands.hub.hub_utils import ensure_inside
+from ewccli.commands.hub.hub_utils import github_repo_name
+from ewccli.commands.hub.hub_utils import is_github_https_url
 from ewccli.commands.hub.hub_utils import is_valid_path_component
 from ewccli.commands.hub.hub_utils import resolve_item_cache_paths
 
@@ -106,3 +108,46 @@ def test_symlinked_root_is_accepted(tmp_path):
     paths = resolve_item_cache_paths("item", "1.0.0", SOURCE, root)
     assert paths.repo_path == root / "item-1.0.0" / "repo"
     assert isinstance(paths.repo_path, Path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://github.com/org/repo",
+        "https://github.com/org/repo.git",
+        "https://github.com/org/repo/",
+        "https://github.com/org/repo.git/",
+        "https://github.com/org/repo//",
+    ],
+)
+def test_repo_name_from_normalised_url(tmp_path, source):
+    """Every URL accepted by is_github_https_url maps to the same directory."""
+    assert is_github_https_url(source)
+    assert github_repo_name(source) == "repo"
+    paths = resolve_item_cache_paths("item", "1.0.0", source, tmp_path)
+    assert paths.repo_name == "repo"
+    assert paths.repo_path == tmp_path / "item-1.0.0" / "repo"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "http://github.com/org/repo",
+        "https://gitlab.com/org/repo",
+        "https://github.com/org",
+        "https://github.com/org/repo/tree/main",
+        "/local/dir",
+    ],
+)
+def test_non_github_sources_have_no_repo_name(source):
+    assert not is_github_https_url(source)
+    assert github_repo_name(source) == ""
+
+
+@pytest.mark.parametrize(
+    "source", ["https://github.com/org/..", "https://github.com/org/.git"]
+)
+def test_invalid_repo_name_from_url_is_rejected(tmp_path, source):
+    with pytest.raises(ClickException, match="Invalid repository"):
+        resolve_item_cache_paths("item", "1.0.0", source, tmp_path)
+    assert not any(tmp_path.iterdir())

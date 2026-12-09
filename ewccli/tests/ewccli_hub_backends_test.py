@@ -16,6 +16,9 @@ import pytest
 import ewccli.commands.hub.hub_backends as hub_backends
 from ewccli.commands.hub.hub_backends import git_clone_item
 
+# Captured before the autouse fixture below replaces it.
+REAL_CHECK_GITHUB_REPO_ACCESSIBLE = hub_backends.check_github_repo_accessible
+
 
 @pytest.fixture
 def local_repo(tmp_path):
@@ -318,3 +321,25 @@ def test_symlinked_repo_path_is_not_deleted(tmp_path, monkeypatch):
     rc, _ = git_clone_item("unused", cache / "repo", force=True)
     assert rc != 0
     assert marker.read_text() == "unrelated data"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://github.com/org/repo",
+        "https://github.com/org/repo.git",
+        "https://github.com/org/repo/",
+        "https://github.com/org/repo.git/",
+    ],
+)
+def test_accessibility_check_uses_normalised_api_url(monkeypatch, source):
+    """Trailing slashes and .git never leak into the GitHub API URL."""
+    calls = []
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        return type("Response", (), {"status_code": 200})()
+
+    monkeypatch.setattr(hub_backends.requests, "get", fake_get)
+    assert REAL_CHECK_GITHUB_REPO_ACCESSIBLE(source) is True
+    assert calls == ["https://api.github.com/repos/org/repo"]

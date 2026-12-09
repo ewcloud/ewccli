@@ -22,6 +22,7 @@ from openstack import connection
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
 from ewccli.enums import Federee
+from ewccli.commands.hub.hub_utils import github_repo_path_parts
 from ewccli.commands.hub.hub_utils import validated_repo_path
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.logger import get_logger
@@ -128,15 +129,14 @@ def check_github_repo_accessible(source: str) -> bool:
     Returns:
         bool: True if the repository is accessible, False otherwise.
     """
-    # Remove trailing .git if present
-    if source.endswith(".git"):
-        source = source[:-4]
+    parts = github_repo_path_parts(source)
+    if parts is None:
+        _LOGGER.error(f"❌ Not an HTTPS GitHub repository URL: [red]{source}[/red]")
+        return False
 
-    # Normalize trailing slash
-    source = source.rstrip("/")
-
-    # Build API URL
-    api_url = source.replace("https://github.com/", "https://api.github.com/repos/")
+    owner, repo = parts
+    source = f"https://github.com/{owner}/{repo}"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}"
 
     try:
         response = requests.get(api_url, timeout=5)

@@ -8,7 +8,6 @@
 
 """CLI EWC Hub: EWC Hub interaction utils methods."""
 
-import os
 from dataclasses import dataclass
 from typing import Optional, List, Tuple, Dict
 from pathlib import Path
@@ -119,27 +118,47 @@ def classify_source(source: str) -> str:
     )
 
 
+def github_repo_path_parts(source: str) -> Optional[Tuple[str, str]]:
+    """Split an HTTPS GitHub repository URL into owner and repository name.
+
+    Trailing slashes and a ``.git`` suffix are ignored, so
+    ``https://github.com/org/repo``, ``.../repo.git``, ``.../repo/`` and
+    ``.../repo.git/`` all give ``("org", "repo")``.
+
+    :param source: Source URL from the catalogue.
+    :returns: Tuple of (owner, repository), or None when the source is not
+        an HTTPS GitHub URL of exactly one repository.
+    """
+    parsed = urlparse(source)
+    path = parsed.path.strip("/").removesuffix(".git").strip("/")
+    parts = path.split("/")
+
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "github.com"
+        or len(parts) != 2  # must be exactly owner/repo
+    ):
+        return None
+    return parts[0], parts[1]
+
+
+def github_repo_name(source: str) -> str:
+    """Return the repository name of an HTTPS GitHub URL.
+
+    :param source: Source URL from the catalogue.
+    :returns: The repository name, or an empty string when the source is
+        not an HTTPS GitHub repository URL.
+    """
+    parts = github_repo_path_parts(source)
+    return parts[1] if parts else ""
+
+
 def is_github_https_url(source: str) -> bool:
     """
     Detect ONLY HTTPS GitHub URLs that your check_github_repo_accessible()
     implementation can handle.
     """
-    # Strip .git if present
-    if source.endswith(".git"):
-        source = source[:-4]
-
-    # Normalize slashes
-    source = source.rstrip("/")
-
-    parsed = urlparse(source)
-
-    if parsed.scheme != "https":
-        return False
-    if parsed.netloc != "github.com":
-        return False
-
-    parts = parsed.path.strip("/").split("/")
-    return len(parts) == 2  # must be exactly owner/repo
+    return github_repo_path_parts(source) is not None
 
 
 @dataclass(frozen=True)
@@ -224,7 +243,7 @@ def resolve_item_cache_paths(
     """
     cache_name = f"{quote(str(item), safe='')}-{quote(str(version), safe='')}"
     command_path = output_root / cache_name
-    repo_name = os.path.splitext(source.split("/")[-1])[0]
+    repo_name = github_repo_name(source)
 
     try:
         repo_path = validated_repo_path(command_path, repo_name, output_root)

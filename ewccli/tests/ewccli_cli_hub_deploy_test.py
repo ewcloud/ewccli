@@ -553,3 +553,32 @@ def test_deploy_encodes_cache_component(runner, tmp_path, monkeypatch, version):
     assert kwargs["force"] is True
     if version == "1.0.0":
         assert cache.name == "ssh-bastion-flavour-1.0.0"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://github.com/ewcloud/ssh-bastion-flavour/",
+        "https://github.com/ewcloud/ssh-bastion-flavour.git/",
+    ],
+)
+def test_deploy_trailing_slash_source_clones_into_repo_dir(
+    runner, tmp_path, monkeypatch, source
+):
+    """A source accepted by classify_source is cloned into <cache>/<repo>."""
+    import yaml
+
+    catalog = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
+    data = yaml.safe_load(catalog.read_text())
+    data["spec"]["items"]["ssh-bastion-flavour"]["sources"] = [source]
+    catalog.write_text(yaml.safe_dump(data))
+    root = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    with patch("ewccli.commands.hub.hub_command.git_clone_item") as clone:
+        clone.return_value = (1, "stop before deployment")
+        runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour"])
+    kwargs = clone.call_args.kwargs
+    assert kwargs["source"] == source
+    assert kwargs["repo_path"] == (
+        root / "ssh-bastion-flavour-1.0.0" / "ssh-bastion-flavour"
+    )
