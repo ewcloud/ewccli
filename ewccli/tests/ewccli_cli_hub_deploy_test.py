@@ -544,11 +544,12 @@ def test_deploy_encodes_cache_component(runner, tmp_path, monkeypatch, version):
         clone.return_value = (1, "stop before deployment")
         runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour", "--force"])
     kwargs = clone.call_args.kwargs
-    cache = Path(kwargs["command_path"])
+    repo_path = kwargs["repo_path"]
+    cache = repo_path.parent
     assert cache.parent == root
+    assert repo_path.name == "ssh-bastion-flavour"
     assert "\\" not in cache.name
     assert kwargs["ref"] == version
-    assert kwargs["output_root"] == root
     assert kwargs["force"] is True
     if version == "1.0.0":
         assert cache.name == "ssh-bastion-flavour-1.0.0"

@@ -22,6 +22,7 @@ from openstack import connection
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
 from ewccli.enums import Federee
+from ewccli.commands.hub.hub_utils import validated_repo_path
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.logger import get_logger
 
@@ -239,68 +240,46 @@ def _is_safe_git_ref(ref: Optional[str]) -> bool:
     return not ref.startswith("-") and "\x00" not in ref
 
 
-def _validated_repo_path(
-    command_path: Path, repo_name: str, output_root: Optional[Path]
-) -> Path:
-    """Reject catalogue paths or symlinks escaping the trusted output root."""
-    if (
-        not repo_name
-        or repo_name in (".", "..")
-        or any(separator in repo_name for separator in ("/", "\\", "\0"))
-    ):
-        raise ValueError("Invalid repository directory name.")
-
-    repo_path = command_path / repo_name
-    root = Path(output_root if output_root is not None else command_path).resolve()
-    target = repo_path.resolve()
-    if target == root or not target.is_relative_to(root) or repo_path.is_symlink():
-        raise ValueError(
-            "Repository path must remain inside the deployment output directory."
-        )
-    return repo_path
-
-
-def _preflight_repo_path(
-    ref: Optional[str],
-    command_path: Path,
-    repo_name: str,
-    output_root: Optional[Path],
-) -> Tuple[Optional[Path], str]:
+def _preflight_repo_path(ref: Optional[str], repo_path: Path) -> str:
     """Validate the catalogue ref and repository path before touching disk.
 
-    :returns: Tuple of (repository path, error message). The path is None
-        when validation fails.
+    The caller is expected to pass a path built by
+    ``resolve_item_cache_paths``; the checks here are defence in depth.
+
+    :param ref: Git ref (tag, branch or commit) taken from the catalogue.
+    :param repo_path: Repository working copy inside its cache directory.
+    :returns: An error message, or an empty string when both are valid.
     """
     if not _is_safe_git_ref(ref):
-        return None, "Invalid Git ref: expected a tag, branch or commit."
+        return "Invalid Git ref: expected a tag, branch or commit."
 
     try:
-        return _validated_repo_path(command_path, repo_name, output_root), ""
+        if ".." in repo_path.parts:
+            raise ValueError(f"'{repo_path}' must not contain '..'.")
+        validated_repo_path(repo_path.parent, repo_path.name, repo_path.parent)
     except (OSError, RuntimeError, ValueError) as exc:
-        return None, f"Invalid repository deployment path: {exc}"
+        return f"Invalid repository deployment path: {exc}"
+    return ""
 
 
-def git_clone_item(  # noqa: CFQ002
+def git_clone_item(
     source: str,
-    repo_name: str,
-    command_path: str,
+    repo_path: Path,
     dry_run: bool = False,
     force: bool = False,
     ref: Optional[str] = None,
-    output_root: Optional[Path] = None,
 ) -> Tuple[int, str]:
     """Git clone item and checkout the requested ref.
 
     :param source: Git repository URL to clone.
-    :param repo_name: Name of the repository directory inside command_path.
-    :param command_path: Directory the repository is cloned into.
+    :param repo_path: Repository working copy, as validated by
+        ``resolve_item_cache_paths``. Its parent is the item cache directory.
     :param dry_run: When True, no action is performed.
     :param force: When True, delete an existing clone before cloning again.
     :param ref: Git ref (tag, branch or commit) to checkout after cloning.
         When provided, the repository is always brought to this ref, even
         when the clone itself is skipped because it already exists, so that
         different users deploying the same item version run the same code.
-    :param output_root: Trusted deployment output root; defaults to command_path.
     :returns: Tuple of (return code, message).
     """
     ########################################################################
@@ -309,14 +288,14 @@ def git_clone_item(  # noqa: CFQ002
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
-    # Define the directory path for outputs
-    dir_path = Path(command_path)
-
-    repo_path, error_message = _preflight_repo_path(
-        ref, dir_path, repo_name, output_root
-    )
-    if repo_path is None:
+    error_message = _preflight_repo_path(ref, repo_path)
+    if error_message:
         return 1, error_message
+
+    # Directory path for outputs
+    dir_path = repo_path.parent
+    command_path = str(dir_path)
+    repo_name = repo_path.name
 
     _LOGGER.info("Git clone item...")
     ########################################################################

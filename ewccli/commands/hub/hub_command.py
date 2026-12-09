@@ -12,7 +12,6 @@ import os
 import sys
 import yaml
 import typing
-from urllib.parse import quote
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 import rich_click as click
@@ -27,6 +26,7 @@ from ewccli.commands.hub.hub_utils import verify_item_is_deployable
 from ewccli.commands.hub.hub_utils import extract_annotations
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
 from ewccli.commands.hub.hub_utils import classify_source
+from ewccli.commands.hub.hub_utils import resolve_item_cache_paths
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
@@ -564,21 +564,21 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         #############################################################################
         # Git clone item to be deployed (public repository available in the internet)
         #############################################################################
-        # Encode catalogue values as one cache directory component while
-        # preserving the original version for Git refs (which may contain /).
-        cache_name = f"{quote(str(item), safe='')}-{quote(str(version), safe='')}"
-        command_path = str(ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS / cache_name)
-        repo_name = os.path.splitext(source.split("/")[-1])[0]
-        working_directory_path = f"{command_path}/{repo_name}"
+        # Validate the clone location before any filesystem change.
+        cache_paths = resolve_item_cache_paths(
+            item=item,
+            version=version,
+            source=source,
+            output_root=ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS,
+        )
+        working_directory_path = str(cache_paths.repo_path)
 
         git_clone_return_code, git_clone_message = git_clone_item(
             source=source,
-            repo_name=repo_name,
-            command_path=command_path,
+            repo_path=cache_paths.repo_path,
             dry_run=dry_run,
             force=force,
             ref=version,
-            output_root=ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS,
         )
 
         if git_clone_return_code == 0:

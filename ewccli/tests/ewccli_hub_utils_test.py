@@ -1,0 +1,108 @@
+#!/usr/bin/env python
+#
+# Package Name: ewccli
+# License: GPL-3.0-or-later
+# Copyright (c) 2026 EUMETSAT, ECMWF for European Weather Cloud
+# See the LICENSE file for more details
+
+"""Tests for the hub item cache path helpers."""
+
+from pathlib import Path
+
+import pytest
+from click import ClickException
+
+from ewccli.commands.hub.hub_utils import ensure_inside
+from ewccli.commands.hub.hub_utils import is_valid_path_component
+from ewccli.commands.hub.hub_utils import resolve_item_cache_paths
+
+SOURCE = "https://github.com/org/repo"
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("repo", True),
+        ("repo.v1", True),
+        ("..repo", True),
+        ("", False),
+        (".", False),
+        ("..", False),
+        ("a/b", False),
+        ("a\\b", False),
+        ("a\0b", False),
+    ],
+)
+def test_is_valid_path_component(name, expected):
+    assert is_valid_path_component(name) is expected
+
+
+def test_ensure_inside_rejects_root_and_outside(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    assert ensure_inside(root / "a" / "b", root) == (root / "a" / "b").resolve()
+    for path in (root, root / "..", root / "a" / ".." / "..", tmp_path / "other"):
+        with pytest.raises(ValueError):
+            ensure_inside(path, root)
+
+
+@pytest.mark.parametrize(
+    "item,version,expected",
+    [
+        ("my-item", "1.0.0", "my-item-1.0.0"),
+        ("my-item", "release/v1", "my-item-release%2Fv1"),
+        ("my-item", "1.0.0/../../../victim", "my-item-1.0.0%2F..%2F..%2F..%2Fvictim"),
+        ("../x", "..", "..%2Fx-.."),
+        ("my-item", "..\\victim", "my-item-..%5Cvictim"),
+        ("my-item", None, "my-item-None"),
+    ],
+)
+def test_cache_name_is_one_component_inside_root(tmp_path, item, version, expected):
+    """item and version never add path levels to the cache directory."""
+    root = tmp_path / "outputs"
+    paths = resolve_item_cache_paths(item, version, SOURCE, root)
+    assert paths.command_path == root / expected
+    assert paths.repo_name == "repo"
+    assert paths.repo_path == root / expected / "repo"
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("escape", ["cache_symlink", "repo_symlink"])
+def test_symlink_escape_is_rejected(tmp_path, escape):
+    root = tmp_path / "outputs"
+    root.mkdir()
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    cache = root / "item-1.0.0"
+    if escape == "cache_symlink":
+        # outputs/item-1.0.0 -> tmp, so the repo would be tmp/victim
+        cache.symlink_to(tmp_path, target_is_directory=True)
+        source = "https://github.com/org/victim"
+    else:
+        cache.mkdir()
+        (cache / "repo").symlink_to(victim, target_is_directory=True)
+        source = SOURCE
+    with pytest.raises(ClickException, match="Invalid repository deployment path"):
+        resolve_item_cache_paths("item", "1.0.0", source, root)
+
+
+def test_symlink_inside_root_is_rejected(tmp_path):
+    """A repository symlink is refused even when it points inside the root."""
+    root = tmp_path / "outputs"
+    cache = root / "item-1.0.0"
+    cache.mkdir(parents=True)
+    (root / "other").mkdir()
+    (cache / "repo").symlink_to(root / "other", target_is_directory=True)
+    with pytest.raises(ClickException, match="symlink"):
+        resolve_item_cache_paths("item", "1.0.0", SOURCE, root)
+
+
+def test_symlinked_root_is_accepted(tmp_path):
+    """A symlinked home or output root is fine: both sides are resolved."""
+    real = tmp_path / "real"
+    real.mkdir()
+    root = tmp_path / "link"
+    root.symlink_to(real, target_is_directory=True)
+    paths = resolve_item_cache_paths("item", "1.0.0", SOURCE, root)
+    assert paths.repo_path == root / "item-1.0.0" / "repo"
+    assert isinstance(paths.repo_path, Path)

@@ -66,8 +66,7 @@ def test_fresh_clone_checks_out_ref(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
 
@@ -86,8 +85,7 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     # First run: clone at ref
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
     assert rc == 0
@@ -110,8 +108,7 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     # Second run without force: clone is skipped, but ref is re-checked-out
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
 
@@ -125,8 +122,7 @@ def test_unknown_ref_fails_with_clear_message(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="9.9.9",
     )
 
@@ -141,8 +137,7 @@ def test_no_ref_keeps_previous_behaviour(local_repo, tmp_path):
 
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
     )
 
     assert rc == 0
@@ -156,16 +151,14 @@ def test_force_reclones_and_checks_out_ref(local_repo, tmp_path):
 
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
     assert rc == 0
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         force=True,
         ref="1.0.0",
     )
@@ -180,8 +173,7 @@ def test_force_on_missing_clone_does_not_crash(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         force=True,
         ref="1.0.0",
     )
@@ -196,8 +188,7 @@ def test_dry_run_skips_everything(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         dry_run=True,
         ref="1.0.0",
     )
@@ -223,8 +214,7 @@ def test_catalog_values_are_not_shell_commands(local_repo, tmp_path, field):
 
     rc, msg = git_clone_item(
         source=f"file://{source}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref=ref,
     )
 
@@ -245,8 +235,7 @@ def test_option_ref_rejected_before_force_delete(local_repo, tmp_path):
     marker.touch()
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="--output=INJECTED",
         force=True,
     )
@@ -300,44 +289,32 @@ def test_is_safe_git_ref(ref, expected):
     """Missing refs are safe; refs starting with a dash or containing NUL are not."""
     assert hub_backends._is_safe_git_ref(ref) is expected
 
-@pytest.mark.parametrize("repo_name", ["", ".", "..", "../victim", "/victim", "a/b", "a\\b"])
+@pytest.mark.parametrize("repo_name", ["..", "../victim", "a/../../victim"])
 def test_invalid_repo_name_has_no_side_effects(tmp_path, monkeypatch, repo_name):
+    """Defence in depth: git_clone_item re-checks the path it receives."""
     out = tmp_path / "out"
     monkeypatch.setattr(
         hub_backends, "_clone_repository", lambda **kwargs: pytest.fail("clone called")
     )
-    rc, _ = git_clone_item("unused", repo_name, str(out), force=True)
+    rc, _ = git_clone_item("unused", out / "item-1" / repo_name, force=True)
     assert rc != 0
     assert not out.exists()
 
 
-@pytest.mark.parametrize("escape", ["traversal", "parent_symlink", "repo_symlink", "root"])
-def test_force_rejects_output_escape(tmp_path, monkeypatch, escape):
-    root = tmp_path / "outputs"
-    root.mkdir()
+def test_symlinked_repo_path_is_not_deleted(tmp_path, monkeypatch):
+    """A repository path that is a symlink is refused before rmtree."""
     victim = tmp_path / "victim"
     victim.mkdir()
     marker = victim / "keep.txt"
     marker.write_text("unrelated data")
-    command_path = root / "item-1"
-    repo_name = "victim"
-    if escape == "traversal":
-        command_path = root / "item-1" / ".." / ".."
-    elif escape == "parent_symlink":
-        command_path.symlink_to(tmp_path, target_is_directory=True)
-    elif escape == "repo_symlink":
-        command_path.mkdir()
-        (command_path / repo_name).symlink_to(victim, target_is_directory=True)
-    else:
-        command_path = root.parent
-        repo_name = root.name
+    cache = tmp_path / "out" / "item-1"
+    cache.mkdir(parents=True)
+    (cache / "repo").symlink_to(victim, target_is_directory=True)
     monkeypatch.setattr(
-        hub_backends, "check_github_repo_accessible",
+        hub_backends,
+        "check_github_repo_accessible",
         lambda source: pytest.fail("network check called"),
     )
-    rc, _ = git_clone_item(
-        "unused", repo_name, str(command_path), force=True, output_root=root
-    )
+    rc, _ = git_clone_item("unused", cache / "repo", force=True)
     assert rc != 0
     assert marker.read_text() == "unrelated data"
-    assert root.is_dir()

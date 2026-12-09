@@ -8,9 +8,11 @@
 
 """CLI EWC Hub: EWC Hub interaction utils methods."""
 
+import os
+from dataclasses import dataclass
 from typing import Optional, List, Tuple, Dict
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import rich_click as click
 from rich.console import Console
@@ -138,3 +140,99 @@ def is_github_https_url(source: str) -> bool:
 
     parts = parsed.path.strip("/").split("/")
     return len(parts) == 2  # must be exactly owner/repo
+
+
+@dataclass(frozen=True)
+class ItemCachePaths:
+    """Validated locations of an item clone inside the deployment output root.
+
+    :param command_path: Cache directory of one item version.
+    :param repo_name: Name of the repository directory inside command_path.
+    :param repo_path: Repository working copy (command_path / repo_name).
+    """
+
+    command_path: Path
+    repo_name: str
+    repo_path: Path
+
+
+def is_valid_path_component(name: str) -> bool:
+    """Check that a name is exactly one directory entry below its parent.
+
+    :param name: Candidate file or directory name.
+    :returns: False for empty names, ``.``, ``..`` and names containing a
+        path separator or a NUL byte.
+    """
+    if not name or name in (".", ".."):
+        return False
+    return not any(separator in name for separator in ("/", "\\", "\0"))
+
+
+def ensure_inside(path: Path, root: Path) -> Path:
+    """Resolve a path and require it to be strictly inside a root directory.
+
+    Symlinks are resolved on both sides, so a link pointing outside of the
+    root is rejected, and so is the root itself.
+
+    :param path: Path to check (does not need to exist).
+    :param root: Directory the path must stay inside.
+    :returns: The resolved path.
+    :raises ValueError: If the resolved path is the root or outside of it.
+    """
+    resolved_root = root.resolve()
+    target = path.resolve()
+    if target == resolved_root or not target.is_relative_to(resolved_root):
+        raise ValueError(f"'{path}' must remain inside '{root}'.")
+    return target
+
+
+def validated_repo_path(command_path: Path, repo_name: str, output_root: Path) -> Path:
+    """Build the repository path and check it cannot escape the output root.
+
+    :param command_path: Cache directory the repository is cloned into.
+    :param repo_name: Name of the repository directory inside command_path.
+    :param output_root: Trusted directory everything must stay inside.
+    :returns: The (unresolved) repository path.
+    :raises ValueError: If the name is not a single path component, or the
+        path resolves to or outside the root, or is a symlink.
+    """
+    if not is_valid_path_component(repo_name):
+        raise ValueError(f"Invalid repository directory name '{repo_name}'.")
+
+    repo_path = command_path / repo_name
+    ensure_inside(repo_path, output_root)
+    if repo_path.is_symlink():
+        raise ValueError(f"Repository path '{repo_path}' must not be a symlink.")
+    return repo_path
+
+
+def resolve_item_cache_paths(
+    item: str, version: Optional[str], source: str, output_root: Path
+) -> ItemCachePaths:
+    """Compute and validate where a GitHub item is cloned, before any disk change.
+
+    Catalogue values are percent-encoded into a single cache directory
+    component, so ``item`` and ``version`` can never add path levels. The
+    original version is still used as Git ref by the caller.
+
+    :param item: Item key from the catalogue.
+    :param version: Item version from the catalogue.
+    :param source: Item source URL from the catalogue.
+    :param output_root: Trusted deployment output root.
+    :returns: The validated cache paths.
+    :raises click.ClickException: If the paths would escape the output root.
+    """
+    cache_name = f"{quote(str(item), safe='')}-{quote(str(version), safe='')}"
+    command_path = output_root / cache_name
+    repo_name = os.path.splitext(source.split("/")[-1])[0]
+
+    try:
+        repo_path = validated_repo_path(command_path, repo_name, output_root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(
+            f"Invalid repository deployment path for source '{source}': {exc}"
+        ) from exc
+
+    return ItemCachePaths(
+        command_path=command_path, repo_name=repo_name, repo_path=repo_path
+    )
