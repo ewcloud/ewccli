@@ -24,6 +24,7 @@ from click import ClickException
 from openstack import connection
 
 from ewccli.backends.openstack.backend_ostack import OpenstackBackend
+from ewccli.backends.openstack.backend_ostack import is_ewccli_managed
 from ewccli.enums import Federee
 from ewccli.ssh_keys_manager import SSHKeyManager, SSHKeyError
 from ewccli.configuration import config as ewc_hub_config
@@ -1401,10 +1402,7 @@ def identify_server_reconfiguration(  # noqa: C901, CCR001, CFQ004, CFQ001, CFQ0
             outputs,
         )
 
-    if not (
-        existing_server_info.metadata.get("deployed")
-        and existing_server_info.metadata.get("deployed") == "ewccli"
-    ):
+    if not is_ewccli_managed(existing_server_info):
         return (
             1,
             f"[Identify Server Reconfiguration] Server {server_name} already exists"

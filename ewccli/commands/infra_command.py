@@ -27,7 +27,9 @@ from click import ClickException
 from openstack import connection
 
 from ewccli.configuration import config as ewc_hub_config
+from ewccli.backends.openstack.backend_ostack import UNMANAGED_SERVER_DELETE_MESSAGE
 from ewccli.backends.openstack.backend_ostack import OpenstackBackend
+from ewccli.backends.openstack.backend_ostack import is_ewccli_managed
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import openstack_error_hint
 from ewccli.commands.commons import CommonBackendContext
@@ -625,12 +627,8 @@ def delete_cmd(
         )
         return
 
-    is_ewccli_managed = (server_info.get("metadata") or {}).get("deployed") == "ewccli"
-    if not is_ewccli_managed and not opts.force:
-        _LOGGER.warning(
-            "The VM was not created with ewccli therefore is not deleted automatically with this command."
-            " Use --force if you want to delete it anyway."
-        )
+    if not is_ewccli_managed(server_info) and not opts.force:
+        _LOGGER.warning(UNMANAGED_SERVER_DELETE_MESSAGE)
         return
 
     # Step 3: Run pre-delete steps
