@@ -11,7 +11,6 @@
 import shutil
 import socket
 import sys
-import json
 import time
 from pathlib import Path
 from typing import Tuple, Optional, Dict
@@ -24,6 +23,8 @@ from ewccli.utils import run_command_from_host
 from ewccli.enums import Federee
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.logger import get_logger
+from ewccli.secrets import build_safe_extra_vars
+from ewccli.secrets import infer_secret_env_names
 
 _LOGGER = get_logger(__name__)
 
@@ -368,6 +369,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     working_directory_path: str,
     extra_vars: str,
     env: Dict[str, str],
+    secret_env_names: Optional[Dict[str, str]] = None,
 ) -> int:
     """Run the item playbook, retrying on failure."""
     ansible_command = [
@@ -397,6 +399,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
             ],
             extra_vars=extra_vars,
             env=env,
+            secret_env_names=secret_env_names,
         )
 
         if return_code == 0:
@@ -427,6 +430,7 @@ def run_ansible_item(  # noqa: CFQ002
     working_directory_path: str,
     ssh_private_key_path: str,
     dry_run: bool = False,
+    secret_env_names: Optional[Dict[str, str]] = None,
 ) -> int:
     """Run item based on Ansible Playbook."""
     if dry_run:
@@ -476,10 +480,17 @@ def run_ansible_item(  # noqa: CFQ002
     _LOGGER.info(f"Deploying Ansible Playbook item {item}...")
     _LOGGER.info("⏳ This could take a few minutes, grab a beverage meanwhile...")
 
-    if item_inputs:
-        extra_vars = json.dumps(item_inputs)
-    else:
-        extra_vars = ""
+    # Sensitive inputs stay in the process environment. Only a lookup
+    # expression is forwarded to Ansible, so the secret never appears in the
+    # command line, the ansible-runner `args` file or the CLI logs.
+    effective_secret_env_names = {
+        **infer_secret_env_names(item_inputs),
+        **(secret_env_names or {}),
+    }
+    extra_vars = build_safe_extra_vars(item_inputs, effective_secret_env_names)
+    # Secret values already live in os.environ (where ansible-runner inherits
+    # them). Do NOT copy them into `env`: ansible-runner writes `envvars` to a
+    # plaintext file in its private data directory.
 
     # A freshly provisioned VM may need some time before sshd starts taking in
     # traffic. Wait for it silently instead of letting Ansible fail loudly on
@@ -503,6 +514,7 @@ def run_ansible_item(  # noqa: CFQ002
         working_directory_path=working_directory_path,
         extra_vars=extra_vars,
         env=env,
+        secret_env_names=effective_secret_env_names,
     )
 
 
@@ -537,6 +549,7 @@ def run_ansible_playbook_item(  # noqa: CFQ002
     ssh_private_key_path: str,
     item_inputs: Optional[Dict[str, str]],
     dry_run: bool = False,
+    secret_env_names: Optional[Dict[str, str]] = None,
 ) -> Tuple[int, str]:
     """Deploy Ansible item."""
     ansible_return_code = run_ansible_item(
@@ -550,6 +563,7 @@ def run_ansible_playbook_item(  # noqa: CFQ002
         working_directory_path=working_directory_path,
         ssh_private_key_path=ssh_private_key_path,
         dry_run=dry_run,
+        secret_env_names=secret_env_names,
     )
 
     if ansible_return_code != 0:
