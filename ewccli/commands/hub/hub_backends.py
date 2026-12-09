@@ -8,6 +8,7 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import re
 import shutil
 import socket
 import sys
@@ -15,6 +16,7 @@ import json
 import time
 from pathlib import Path
 from typing import Tuple, Optional, Dict
+from urllib.parse import ParseResult, urlparse
 
 import requests
 from openstack import connection
@@ -28,6 +30,14 @@ from ewccli.logger import get_logger
 _LOGGER = get_logger(__name__)
 
 ansible_backend = AnsibleBackend()
+
+# The GitHub accessibility probe must only ever call the GitHub API. A
+# catalogue-controlled source is parsed and rebuilt from validated components
+# instead of being rewritten with str.replace (SEC-07).
+_GITHUB_API_HOSTS = frozenset({"github.com", "api.github.com"})
+# Owner/repo names: no leading '-' or '.', no '..' component traversal.
+_GITHUB_REPO_COMPONENT = re.compile(r"^(?![-.])(?!.*\.\.)[A-Za-z0-9._-]+$")
+
 
 HUB_ENV_VARIABLES_MAP: Dict[str, Dict[str, str]] = {
     "os_network_name": {Federee.ECMWF.value: "", Federee.EUMETSAT.value: "private"},
@@ -117,6 +127,55 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
     return hub_item_env_variables_map[variable_name][federee]
 
 
+def _validate_github_url(parsed: ParseResult) -> None:
+    """Reject anything that is not a plain, credential-free HTTPS GitHub URL."""
+    if parsed.scheme != "https":
+        raise ValueError("repository source must use https")
+    if parsed.hostname not in _GITHUB_API_HOSTS:
+        raise ValueError("repository source must be hosted on github.com")
+    if ":" in parsed.netloc or "@" in parsed.netloc:
+        raise ValueError("repository source must not contain a port or credentials")
+    if parsed.query or parsed.fragment or parsed.params:
+        raise ValueError("repository source must not contain query or fragment")
+
+
+def _github_repo_path(parsed: ParseResult) -> Tuple[str, str]:
+    """Extract a validated ``(owner, repo)`` pair from a parsed GitHub URL."""
+    parts = [part for part in parsed.path.split("/") if part]
+    if parsed.hostname == "api.github.com":
+        if parts[:1] != ["repos"]:
+            raise ValueError("repository source must point to a GitHub repository")
+        parts = parts[1:]
+
+    if len(parts) != 2:
+        raise ValueError("repository source must be https://github.com/<owner>/<repo>")
+    if not all(_GITHUB_REPO_COMPONENT.fullmatch(part) for part in parts):
+        raise ValueError("invalid GitHub owner or repository name")
+    return parts[0], parts[1]
+
+
+def build_github_api_url(source: str) -> str:
+    """Validate a git source and return its canonical GitHub API URL.
+
+    Only plain HTTPS repository URLs on ``github.com``
+    (``<owner>/<repo>``) or ``api.github.com``
+    (``/repos/<owner>/<repo>``) are accepted. The URL is rebuilt from the
+    validated path components, so credentials, query strings, fragments and
+    arbitrary hosts can never reach ``requests.get`` or the logs.
+
+    Raises:
+        ValueError: if the source is not a supported GitHub repository URL.
+    """
+    normalized = source.strip().rstrip("/") if isinstance(source, str) else ""
+    if normalized.endswith(".git"):
+        normalized = normalized[:-4]
+
+    parsed = urlparse(normalized)
+    _validate_github_url(parsed)
+    owner, repo = _github_repo_path(parsed)
+    return f"https://api.github.com/repos/{owner}/{repo}"
+
+
 def check_github_repo_accessible(source: str) -> bool:
     """
     Check if a GitHub repository exists and is publicly accessible.
@@ -127,31 +186,37 @@ def check_github_repo_accessible(source: str) -> bool:
     Returns:
         bool: True if the repository is accessible, False otherwise.
     """
-    # Remove trailing .git if present
-    if source.endswith(".git"):
-        source = source[:-4]
+    # Validate before any network I/O: a non-GitHub source is never requested.
+    try:
+        api_url = build_github_api_url(source)
+    except ValueError:
+        _LOGGER.error(
+            "Refusing repository accessibility check: source is not a"
+            " supported GitHub repository URL"
+        )
+        return False
 
-    # Normalize trailing slash
-    source = source.rstrip("/")
-
-    # Build API URL
-    api_url = source.replace("https://github.com/", "https://api.github.com/repos/")
-
+    accessible = False
     try:
         response = requests.get(api_url, timeout=5)
+    except requests.RequestException as exc:
+        # Exception text usually repeats the request URL; log only its type.
+        _LOGGER.error(
+            "Network error while checking GitHub repository (%s)",
+            type(exc).__name__,
+        )
+    else:
         if response.status_code == 200:
-            _LOGGER.info(f"✅ Repository is accessible: [blue]{source}[/blue]")
-            return True
+            _LOGGER.info("✅ Repository is accessible: %s", api_url)
+            accessible = True
         elif response.status_code == 404:
-            _LOGGER.error(f"❌ Repository not found: [red]{source}[/red]")
+            _LOGGER.error("❌ Repository not found: %s", api_url)
         else:
             _LOGGER.error(
-                f"⚠️ Unexpected response ({response.status_code}) when checking: {source}"
+                "⚠️ Unexpected response (%s) when checking GitHub repository",
+                response.status_code,
             )
-    except requests.RequestException as e:
-        _LOGGER.error(f"🚨 Network error while accessing repository: {e}")
-
-    return False
+    return accessible
 
 
 def _clone_repository(
