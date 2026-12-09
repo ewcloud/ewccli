@@ -10,7 +10,6 @@
 
 import shutil
 import socket
-import sys
 import json
 import time
 from pathlib import Path
@@ -262,6 +261,17 @@ def _preflight_repo_path(ref: Optional[str], repo_path: Path) -> str:
     return ""
 
 
+def _source_access_error(source: str) -> str:
+    """Check that the item repository can be cloned.
+
+    :param source: Git repository URL to clone.
+    :returns: An error message, or an empty string when it is accessible.
+    """
+    if check_github_repo_accessible(source):
+        return ""
+    return f"The repository {source} is not accessible or does not exist."
+
+
 def git_clone_item(
     source: str,
     repo_path: Path,
@@ -288,7 +298,9 @@ def git_clone_item(
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
-    error_message = _preflight_repo_path(ref, repo_path)
+    # Check the source before touching disk, so that an unreachable
+    # repository never costs the user their existing working copy.
+    error_message = _preflight_repo_path(ref, repo_path) or _source_access_error(source)
     if error_message:
         return 1, error_message
 
@@ -306,10 +318,6 @@ def git_clone_item(
     if force and repo_path.exists():
         # Delete the folder and all its contents
         shutil.rmtree(repo_path)
-
-    if not check_github_repo_accessible(source):
-        _LOGGER.error("The repository is not accessible or does not exist.")
-        sys.exit(1)
 
     return_code, message = _clone_repository(
         source=source,

@@ -582,3 +582,20 @@ def test_deploy_trailing_slash_source_clones_into_repo_dir(
     assert kwargs["repo_path"] == (
         root / "ssh-bastion-flavour-1.0.0" / "ssh-bastion-flavour"
     )
+
+
+def test_deploy_inaccessible_source_is_a_click_error(runner, tmp_path, monkeypatch):
+    """An unreachable repository is reported as a CLI error, not a bare exit."""
+    import ewccli.commands.hub.hub_backends as hub_backends
+
+    monkeypatch.setattr(
+        ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", tmp_path / "outputs"
+    )
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: False)
+    with patch("ewccli.commands.hub.hub_command.create_server_command") as create:
+        result = runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour", "--force"])
+    assert result.exit_code == 1
+    # The rich error panel wraps lines; match a single word.
+    assert "accessible" in result.output
+    create.assert_not_called()
+    assert not (tmp_path / "outputs").exists()

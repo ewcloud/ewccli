@@ -343,3 +343,41 @@ def test_accessibility_check_uses_normalised_api_url(monkeypatch, source):
     monkeypatch.setattr(hub_backends.requests, "get", fake_get)
     assert REAL_CHECK_GITHUB_REPO_ACCESSIBLE(source) is True
     assert calls == ["https://api.github.com/repos/org/repo"]
+
+
+def test_inaccessible_source_keeps_existing_clone(local_repo, tmp_path, monkeypatch):
+    """--force must not delete the working copy when the source is unreachable."""
+    out = tmp_path / "out"
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}", repo_path=out / "itemrepo", ref="1.0.0"
+    )
+    assert rc == 0, msg
+    marker = out / "itemrepo" / "marker"
+    marker.write_text("keep me")
+
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: False)
+    monkeypatch.setattr(
+        hub_backends, "_clone_repository", lambda **kwargs: pytest.fail("clone called")
+    )
+    rc, msg = git_clone_item(
+        source="https://github.com/org/itemrepo",
+        repo_path=out / "itemrepo",
+        force=True,
+        ref="1.0.0",
+    )
+
+    assert rc != 0
+    assert "not accessible" in msg
+    assert marker.read_text() == "keep me"
+    assert _content(out) == "v1"
+
+
+def test_inaccessible_source_creates_no_directories(tmp_path, monkeypatch):
+    """The accessibility check runs before the cache directory is created."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: False)
+    rc, _ = git_clone_item(
+        source="https://github.com/org/itemrepo", repo_path=out / "item-1" / "repo"
+    )
+    assert rc != 0
+    assert not out.exists()
