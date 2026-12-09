@@ -21,6 +21,9 @@ from openstack import connection
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
+from ewccli.commands.hub.path_security import confined_path
+from ewccli.commands.hub.path_security import UnsafePathComponentError
+from ewccli.commands.hub.path_security import validate_path_component
 from ewccli.enums import Federee
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.logger import get_logger
@@ -239,6 +242,32 @@ def _is_safe_git_ref(ref: Optional[str]) -> bool:
     return not ref.startswith("-") and "\x00" not in ref
 
 
+def _confined_repo_path(
+    command_path: str, repo_name: str, ref: Optional[str]
+) -> Tuple[Optional[Path], str]:
+    """Validate the catalogue ref and resolve the item repository directory.
+
+    The repository name becomes a directory below ``command_path``, so it is
+    validated independently of the URL and the final path is checked to stay
+    inside the outputs directory.
+
+    :returns: ``(path, "")`` on success, otherwise ``(None, static error)``.
+        The message never echoes the untrusted value.
+    """
+    if not _is_safe_git_ref(ref):
+        return None, "Invalid Git ref: expected a tag, branch or commit."
+
+    try:
+        return (
+            confined_path(
+                command_path, validate_path_component(repo_name, "repository name")
+            ),
+            "",
+        )
+    except UnsafePathComponentError as exc:
+        return None, f"Invalid catalogue repository name: {exc}"
+
+
 def git_clone_item(
     source: str,
     repo_name: str,
@@ -266,8 +295,9 @@ def git_clone_item(
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
-    if not _is_safe_git_ref(ref):
-        return 1, "Invalid Git ref: expected a tag, branch or commit."
+    repo_path, path_error = _confined_repo_path(command_path, repo_name, ref)
+    if repo_path is None:
+        return 1, path_error
 
     _LOGGER.info("Git clone item...")
     ########################################################################
@@ -279,8 +309,6 @@ def git_clone_item(
 
     # Create the directory if it doesn't exist
     dir_path.mkdir(parents=True, exist_ok=True)
-
-    repo_path = Path(f"{command_path}/{repo_name}")
 
     if force and repo_path.exists():
         # Delete the folder and all its contents
@@ -416,7 +444,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     return 1
 
 
-def run_ansible_item(  # noqa: CFQ002
+def run_ansible_item(  # noqa: CFQ002, CFQ004
     item: str,
     item_inputs: Optional[Dict[str, str]],
     server_name: str,
@@ -438,14 +466,22 @@ def run_ansible_item(  # noqa: CFQ002
     )
 
     # Create inventory file
-    if not ip_machine:
-        machine_ips = [""]
-    else:
-        machine_ips = [ip_machine]
+    machine_ips = [ip_machine or ""]
 
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{working_directory_path}/{hosts_file_name}"
-    _LOGGER.debug(f"Saving {hosts_file_name} file to {hosts_file_path}")
+    # The item name is catalogue-controlled and is used as a filename. Refuse
+    # traversal payloads and require the inventory to stay in the working dir.
+    try:
+        hosts_file_path = str(
+            confined_path(
+                working_directory_path,
+                f"hosts-{validate_path_component(item, 'item name')}.ini",
+            )
+        )
+    except UnsafePathComponentError as exc:
+        _LOGGER.error("Refusing to create inventory file: %s", exc)
+        return 1
+
+    _LOGGER.debug("Saving inventory file to %s", hosts_file_path)
 
     inventory_content = f"[{server_name}]\n"
     inventory_content += "\n".join(machine_ips) + "\n\n"
@@ -514,8 +550,13 @@ def run_post_ansible_operations(
     internal_ip_machine: str,
 ) -> None:
     """Run post ansible operation if something goes wrong."""
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{command_path}/{repo_name}/{hosts_file_name}"
+    hosts_file_path = str(
+        confined_path(
+            command_path,
+            validate_path_component(repo_name, "repository name"),
+            f"hosts-{validate_path_component(item, 'item name')}.ini",
+        )
+    )
 
     inventory_content = f"[{server_name}]\n"
     inventory_content += "\n".join([internal_ip_machine]) + "\n\n"
