@@ -77,18 +77,12 @@ class FakeOpenstackBackend:
         if prefix.startswith("Rocky-9-GGPU") or prefix.startswith("Rocky-9-GPU"):
             return FakeImage("Rocky-9.6-GPU-20250202020202")
 
-        if prefix.startswith("Ubuntu-22.04-GPU"):
-            return FakeImage("Ubuntu 22.04 NVIDIA_AI")
-
         if prefix.startswith("Ubuntu-24.04-GPU"):
             return FakeImage("Ubuntu 24.04 NV_GRID_Open")
 
         # -------------------------
         # GPU long names (OpenStack)
         # -------------------------
-        if prefix == "Ubuntu 22.04 NVIDIA_AI":
-            return FakeImage("Ubuntu 22.04 NVIDIA_AI")
-
         if prefix == "Ubuntu 24.04 NV_GRID_Open":
             return FakeImage("Ubuntu 24.04 NV_GRID_Open")
 
@@ -131,13 +125,6 @@ GPU_DEFAULT_MATRIX = [
         ewc_hub_config.EWC_CLI_GPU_IMAGES_SITE_MAP["ECMWF"]["CCI2"],
         ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP["ECMWF"]["CCI2"],
         ewc_hub_config.DEFAULT_GPU_FLAVOURS_MAP["ECMWF"]["CCI2"],
-    ),
-    (
-        "EUMETSAT",
-        "WAW3-1",
-        ewc_hub_config.EWC_CLI_GPU_IMAGES_SITE_MAP["EUMETSAT"]["WAW3-1"],
-        ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP["EUMETSAT"]["WAW3-1"],
-        ewc_hub_config.DEFAULT_GPU_FLAVOURS_MAP["EUMETSAT"]["WAW3-1"],
     ),
     (
         "EUMETSAT",
@@ -185,11 +172,6 @@ CPU_DEFAULT_MATRIX = [
     ("ECMWF", "CCI2", ewc_hub_config.DEFAULT_CPU_FLAVOURS_MAP["ECMWF"]["CCI2"]),
     (
         "EUMETSAT",
-        "WAW3-1",
-        ewc_hub_config.DEFAULT_CPU_FLAVOURS_MAP["EUMETSAT"]["WAW3-1"],
-    ),
-    (
-        "EUMETSAT",
         "ECIS-R1",
         ewc_hub_config.DEFAULT_CPU_FLAVOURS_MAP["EUMETSAT"]["ECIS-R1"],
     ),
@@ -226,17 +208,17 @@ def test_resolve_eumetsat_gpu_defaults(conn, backend):
         conn,
         backend,
         federee="EUMETSAT",
-        region="WAW3-1",
+        region="ECIS-R1",
         is_gpu=True,
     )
     assert code == 0
     assert (
         result["normalized_image_name"]
-        == ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP["EUMETSAT"]["WAW3-1"]
+        == ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP["EUMETSAT"]["ECIS-R1"]
     )
     assert (
         result["flavour_name"]
-        == ewc_hub_config.DEFAULT_GPU_FLAVOURS_MAP["EUMETSAT"]["WAW3-1"]
+        == ewc_hub_config.DEFAULT_GPU_FLAVOURS_MAP["EUMETSAT"]["ECIS-R1"]
     )
 
 
@@ -264,8 +246,8 @@ def test_resolve_specific_image(conn, backend):
         conn,
         backend,
         federee="EUMETSAT",
-        region="WAW3-1",
-        flavour_name="vm.a6000.1",
+        region="ECIS-R1",
+        flavour_name="6cpu-32gbmem-h200.1g.18gb",
         is_gpu=True,
     )
     print(msg)
@@ -274,12 +256,12 @@ def test_resolve_specific_image(conn, backend):
     from ewccli.commands.commons_infra import normalize_os_image
 
     normalized, _ = normalize_os_image(
-        image_name="Ubuntu 22.04 NVIDIA_AI",
+        image_name="Ubuntu 24.04 NV_GRID_Open",
         federee="EUMETSAT",
-        region="WAW3-1",
+        region="ECIS-R1",
     )
     assert result["normalized_image_name"] == normalized
-    assert result["flavour_name"] == "vm.a6000.1"
+    assert result["flavour_name"] == "6cpu-32gbmem-h200.1g.18gb"
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +377,7 @@ def test_normalize_cpu_short_names(cpu_image):
     normalized, is_short = normalize_os_image(
         image_name=cpu_image,
         federee="EUMETSAT",
-        region="WAW3-1",
+        region="ECIS-R1",
     )
     assert normalized == cpu_image
     assert is_short is True
@@ -407,11 +389,6 @@ def test_normalize_cpu_short_names(cpu_image):
 @pytest.mark.parametrize(
     "federee, region, os_gpu",
     [
-        (
-            "EUMETSAT",
-            "WAW3-1",
-            ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP["EUMETSAT"]["WAW3-1"],
-        ),
         (
             "EUMETSAT",
             "ECIS-R1",
@@ -440,7 +417,6 @@ def test_normalize_eumetsat_gpu_os_names(federee, region, os_gpu):
 @pytest.mark.parametrize(
     "federee, region, short_gpu",
     [
-        ("EUMETSAT", "WAW3-1", "Ubuntu-22.04-GPU"),
         ("EUMETSAT", "ECIS-R1", "Ubuntu-24.04-GPU"),
         ("EUMETSAT", "ECIS-R2", "Ubuntu-24.04-GPU"),
     ],
@@ -533,7 +509,7 @@ def test_normalize_ubuntu_standard(image_name, expected):
     normalized, is_short = normalize_os_image(
         image_name=image_name,
         federee="EUMETSAT",
-        region="WAW3-1",
+        region="ECIS-R1",
     )
     assert normalized == expected
     assert is_short == (expected == image_name)
@@ -558,7 +534,7 @@ def test_normalize_invalid_images(image_name):
     normalized, is_short = normalize_os_image(
         image_name=image_name,
         federee="EUMETSAT",
-        region="WAW3-1",
+        region="ECIS-R1",
     )
     assert normalized is None
     assert is_short is False
@@ -675,7 +651,7 @@ def test_pre_deploy_server_setup_invalid_encoded_keys(conn):
             openstack_backend=backend,
             openstack_api=conn,
             federee="EUMETSAT",
-            region="WAW3-1",
+            region="ECIS-R1",
             server_inputs=server_inputs,
             ssh_public_key_path="/tmp/id.pub",
             ssh_private_key_path="/tmp/id",
@@ -732,7 +708,7 @@ def test_pre_deploy_server_setup_success(conn):
                 openstack_backend=backend,
                 openstack_api=conn,
                 federee="EUMETSAT",
-                region="WAW3-1",
+                region="ECIS-R1",
                 server_inputs=server_inputs,
                 ssh_public_key_path=str(pub),
                 ssh_private_key_path=str(priv),
@@ -792,7 +768,7 @@ def test_pre_deploy_server_setup_invalid_inputs(conn):
                 openstack_backend=backend,
                 openstack_api=conn,
                 federee="EUMETSAT",
-                region="WAW3-1",
+                region="ECIS-R1",
                 server_inputs=server_inputs,
                 ssh_public_key_path=str(pub),
                 ssh_private_key_path=str(priv),
@@ -1203,7 +1179,7 @@ def test_create_server_command_success(conn):
             backend,
             conn,
             "EUMETSAT",
-            "WAW3-1",
+            "ECIS-R1",
             server_inputs,
             ssh_public_key_path="/tmp/id.pub",
             ssh_private_key_path="/tmp/id",
@@ -1308,7 +1284,7 @@ def test_create_server_command_insufficient_quota_exits(conn):
             backend,
             conn,
             "EUMETSAT",
-            "WAW3-1",
+            "ECIS-R1",
             server_inputs,
             ssh_public_key_path="/tmp/id.pub",
             ssh_private_key_path="/tmp/id",

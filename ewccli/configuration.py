@@ -57,7 +57,6 @@ class EWCCLIConfiguration:
         "Rocky-8": "cloud-user",
         "Rocky-9": "cloud-user",
         "Rocky-9.8-GPU": "cloud-user",
-        "Ubuntu 22.04 NVIDIA_AI": "eouser",
         "Ubuntu 24.04 NV_GRID_Open": "eouser",
     }
 
@@ -67,7 +66,6 @@ class EWCCLIConfiguration:
             Region.CCI2.value: "https://auth.os-api.cci2.ecmwf.int:443",
         },
         Federee.EUMETSAT.value: {
-            Region.WAW31.value: "https://keystone.cloudferro.com:5000",
             Region.R1.value: "https://keystone.api.r1.cloud.eumetsat.int",
             Region.R2.value: "https://keystone.api.r2.cloud.eumetsat.int",
         },
@@ -89,7 +87,6 @@ class EWCCLIConfiguration:
             Region.CCI2.value: "Rocky-9-GPU",
         },
         Federee.EUMETSAT.value: {
-            Region.WAW31.value: "Ubuntu-22.04-GPU",
             Region.R1.value: "Ubuntu-24.04-GPU",
             Region.R2.value: "Ubuntu-24.04-GPU",
         },
@@ -109,7 +106,6 @@ class EWCCLIConfiguration:
             Region.CCI2.value: "Rocky-9.8-GPU",  # This can be find after normalization
         },
         Federee.EUMETSAT.value: {
-            Region.WAW31.value: "Ubuntu 22.04 NVIDIA_AI",  # ( usually fixed)
             Region.R1.value: "Ubuntu 24.04 NV_GRID_Open",  # ( usually fixed)
             Region.R2.value: "Ubuntu 24.04 NV_GRID_Open",  # ( usually fixed)
         },
@@ -124,7 +120,6 @@ class EWCCLIConfiguration:
             Region.CCI2.value: "4cpu-4gbmem-30gbdisk",
         },
         Federee.EUMETSAT.value: {
-            Region.WAW31.value: "eo1.large",
             Region.R1.value: "4cpu-4gbmem",
             Region.R2.value: "4cpu-4gbmem",
         },
@@ -144,12 +139,6 @@ class EWCCLIConfiguration:
             ],
         },
         Federee.EUMETSAT.value: {
-            Region.WAW31.value: [
-                "vm.a6000.1",
-                "vm.a6000.2",
-                "vm.a6000.4",
-                "vm.a6000.8",
-            ],
             Region.R1.value: [
                 "6cpu-32gbmem-h200.1g.18gb",
                 "11cpu-64gbmem-h200.2g.35gb",
@@ -171,7 +160,6 @@ class EWCCLIConfiguration:
             Region.CCI2.value: "8cpu-64gbmem-30gbdisk-a100.2g.20gbgpu",
         },
         Federee.EUMETSAT.value: {
-            Region.WAW31.value: "vm.a6000.2",
             Region.R1.value: "6cpu-32gbmem-h200.1g.18gb",
             Region.R2.value: "6cpu-32gbmem-h200.1g.18gb",
         },

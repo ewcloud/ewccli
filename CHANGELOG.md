@@ -3,6 +3,38 @@
 All notable changes to this project are documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.11.0](https://github.com/ewcloud/ewccli/compare/0.10.0...0.11.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* allow more than three - for the tenant name ([#196](https://github.com/ewcloud/ewccli/issues/196)) ([8bef25b](https://github.com/ewcloud/ewccli/commit/8bef25ba5995e83cbd8a5aa19c9d8ae5d3d3aafe))
+* Allow reading Item inputs from ENV VARs ([#216](https://github.com/ewcloud/ewccli/issues/216)) ([33c4ff6](https://github.com/ewcloud/ewccli/commit/33c4ff66f6eabccbab739470e7ec0297dc151d1d))
+* cannot delete VM in ERROR state due to network ([#206](https://github.com/ewcloud/ewccli/issues/206)) ([e9ee7f9](https://github.com/ewcloud/ewccli/commit/e9ee7f96e9d58a3182aef6fb03ded89306f67cb2))
+* do not fail prematurely, wait for sshd ([#213](https://github.com/ewcloud/ewccli/issues/213)) ([787fe8e](https://github.com/ewcloud/ewccli/commit/787fe8ee3bac808860508440ea60dab53b08a9cc))
+* download with force ([#207](https://github.com/ewcloud/ewccli/issues/207)) ([0c8c9b3](https://github.com/ewcloud/ewccli/commit/0c8c9b3313b4fc0b152ca032d600bf199852f509))
+* ewc infra show crashes when the VM doesn't have an image ([#211](https://github.com/ewcloud/ewccli/issues/211)) ([21bf01f](https://github.com/ewcloud/ewccli/commit/21bf01fdeeeeb07ea3941dff1b9eff1cce1cb70e))
+* EWCCLI doesn't checkout the git commit corresponding to version indexed in the catalog ([#212](https://github.com/ewcloud/ewccli/issues/212)) ([cfa9f25](https://github.com/ewcloud/ewccli/commit/cfa9f25b87ab83e0b7eb9d22cbec36784f2e7506))
+* external IP cannot be disabled for hub items ([#224](https://github.com/ewcloud/ewccli/issues/224)) ([f638573](https://github.com/ewcloud/ewccli/commit/f638573c5543ac9fe1a4796c2ca90af5f9cf9774))
+* Floating IP not assigned in correct external network ([#204](https://github.com/ewcloud/ewccli/issues/204)) ([cd4f0a5](https://github.com/ewcloud/ewccli/commit/cd4f0a5673d5b2cec7bea5cf6ceee671262592be))
+* hub deploy command can deploy item non ewccli compatible ([#203](https://github.com/ewcloud/ewccli/issues/203)) ([5880e9d](https://github.com/ewcloud/ewccli/commit/5880e9d9c98a6ff5b434d05b033d501be12ea84a))
+* override default sec group of items if required by the user ([#217](https://github.com/ewcloud/ewccli/issues/217)) ([64d6b72](https://github.com/ewcloud/ewccli/commit/64d6b724bd68aefc89530aa06744bf31afae464b))
+* quota exceed should be prompt before starting deployment ([#200](https://github.com/ewcloud/ewccli/issues/200)) ([f406c2d](https://github.com/ewcloud/ewccli/commit/f406c2dce9c256b5a7798db465e0b9ee3176a532))
+* tests warnings and speed ([#210](https://github.com/ewcloud/ewccli/issues/210)) ([f02aed4](https://github.com/ewcloud/ewccli/commit/f02aed4a6b538565a18d7a7e0eb727418cba9be3))
+* use temp profile in tests ([#214](https://github.com/ewcloud/ewccli/issues/214)) ([a2a39af](https://github.com/ewcloud/ewccli/commit/a2a39af38cda7784aed5ab8e88c37425c39f6edb))
+
+
+### Features
+
+* add ewc quota command ([#201](https://github.com/ewcloud/ewccli/issues/201)) ([c108d42](https://github.com/ewcloud/ewccli/commit/c108d4249507d03f50e5639e0d5e1c26c4f39872))
+* keep login flags only in ewc login command ([#205](https://github.com/ewcloud/ewccli/issues/205)) ([5a4c193](https://github.com/ewcloud/ewccli/commit/5a4c19320301a876e0be86c68c65437f14f1744c))
+* Read OpenStack flavor specification from metadata ([#209](https://github.com/ewcloud/ewccli/issues/209)) ([243886e](https://github.com/ewcloud/ewccli/commit/243886ea2e64c9c5c73b62a8e23438a2f974c3f0))
+
+
+### Reverts
+
+* Revert "ci: Provisional on-demand Terraform e2e deployment tests ([#202](https://github.com/ewcloud/ewccli/issues/202))" ([#219](https://github.com/ewcloud/ewccli/issues/219)) ([4be91f7](https://github.com/ewcloud/ewccli/commit/4be91f7494df304828d3a0835577725493cab1f4))
+
 # [0.10.0](https://github.com/ewcloud/ewccli/compare/0.9.3...0.10.0) (2026-10-22)
 
 

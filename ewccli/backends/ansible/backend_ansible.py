@@ -9,6 +9,7 @@
 """Ansible backend methods."""
 
 import os
+import shlex
 import shutil
 from typing import List, Optional, Tuple, Dict, Any
 
@@ -79,16 +80,13 @@ class AnsibleBackend:
         )
         args_path = os.path.join(working_directory_path, "args")
 
-        command = ""
-
-        # if env:
-        #     bash_env_line = " ".join(f"{k}={v}" for k, v in env.items())
-        #     command += bash_env_line + " "
-
-        command += " ".join(cmdline)
-
+        command_args = list(cmdline)
         if extra_vars:
-            command += " --extra-vars " + "'" + extra_vars + "'"
+            command_args.extend(["--extra-vars", extra_vars])
+
+        # Runner parses the args file with shlex.split; preserve each argument,
+        # including JSON containing apostrophes and paths containing spaces.
+        command = shlex.join(command_args)
 
         if not os.path.exists(args_path):
             with open(args_path, "w") as f:
@@ -141,11 +139,18 @@ class AnsibleBackend:
         self, requirements_path: str, dry_run: bool = False
     ) -> Tuple[int, str]:
         """Install Ansible roles."""
-        command = f"ansible-galaxy role install -r {requirements_path} --force"
+        command = [
+            "ansible-galaxy",
+            "role",
+            "install",
+            "-r",
+            requirements_path,
+            "--force",
+        ]
         _LOGGER.info(f"Installing ansible roles from requirements: \n{command}\n")
         return_code, message = run_command_from_host(
             description="Install ansible roles",
-            command=[command],
+            command=command,
             timeout=None,
             # cwd=requirements_path,
             dry_run=dry_run,

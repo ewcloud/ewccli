@@ -581,7 +581,7 @@ def normalize_os_image(  # noqa: C901, CCR001, CFQ004
     - Rocky-X.Y-BUILD → Rocky-X
     - Ubuntu-22.04-BUILD → Ubuntu-22.04
     - GPU images:
-        * Ubuntu-22.04-NVIDIA_AI (exact match)
+        * exact match with the GPU image OS name of the federee/region
         * Rocky-9.6-GPU-20251107150148 → Rocky-9.6-GPU
 
     Returns:
@@ -605,13 +605,10 @@ def normalize_os_image(  # noqa: C901, CCR001, CFQ004
     if federee == Federee.EUMETSAT.value:
         # -------------------------------
         # 1. EUMETSAT GPU SPECIAL CASE:
-        #    Ubuntu 22.04 NVIDIA_AI
+        #    exact OS GPU image name of the region
         # -------------------------------
         if image_name == ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP[federee][region]:
             return image_name, False
-
-        if image_name == "Ubuntu-22.04-GPU":
-            return ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP[federee][region], True
 
         if image_name == "Ubuntu-24.04-GPU":
             return ewc_hub_config.EWC_CLI_OS_GPU_IMAGES_SITE_MAP[federee][region], True
@@ -681,9 +678,10 @@ def _retrieve_image_flavour_defaults(
 
     Example output:
     {
-        "gpu-image-name": "Ubuntu-24.04-GPU",
-        "gpu-flavours": ["vm.a6000.1", "vm.a6000.2"],
-        "default-gpu-flavour": "vm.a6000.2",
+        "gpu-image-short-name": "Ubuntu-24.04-GPU",
+        "gpu-image-os-complete-name": "Ubuntu 24.04 NV_GRID_Open",
+        "gpu-flavours": ["6cpu-32gbmem-h200.1g.18gb", "11cpu-64gbmem-h200.2g.35gb"],
+        "default-gpu-flavour": "6cpu-32gbmem-h200.1g.18gb",
         "default-cpu-flavour": "4cpu-4gbmem",
         "cpu-image-name": "Ubuntu-22.04"
     }
