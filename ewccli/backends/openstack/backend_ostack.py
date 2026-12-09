@@ -1129,7 +1129,7 @@ class OpenstackBackend:
 
         if not is_ewccli_managed(server_info) and not force:
             return (
-                ServerResult(True, False, 0),
+                ServerResult(False, False, 1),
                 UNMANAGED_SERVER_DELETE_MESSAGE,
             )
 

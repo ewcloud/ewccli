@@ -417,6 +417,7 @@ def test_delete_server_requires_exact_provenance(backend, metadata):
 
     result, message = backend.delete_server(conn, "server")
 
+    assert result.success is False
     assert result.changed is False
     assert "--force" in message
     conn.compute.delete_server.assert_not_called()
