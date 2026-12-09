@@ -551,7 +551,7 @@ def _delete_server_on_openstack(
 ) -> None:
     """Delete the server and log the backend result."""
     try:
-        _, delete_message = openstack_backend.delete_server(
+        delete_result, delete_message = openstack_backend.delete_server(
             conn=openstack_api,
             server_name=server_name,
             force=opts.force,
@@ -563,6 +563,9 @@ def _delete_server_on_openstack(
             f"Could not delete server {server_name} from Openstack due to: {e}"
             f"{openstack_error_hint(e)}"
         )
+
+    if not delete_result.success:
+        raise ClickException(delete_message)
 
     _LOGGER.info(delete_message)
 
@@ -628,8 +631,7 @@ def delete_cmd(
         return
 
     if not is_ewccli_managed(server_info) and not opts.force:
-        _LOGGER.warning(UNMANAGED_SERVER_DELETE_MESSAGE)
-        return
+        raise ClickException(UNMANAGED_SERVER_DELETE_MESSAGE)
 
     # Step 3: Run pre-delete steps
     _run_pre_delete_steps(

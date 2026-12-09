@@ -192,6 +192,7 @@ def test_delete_env_var_server_name(
     assert get_kwargs["name_or_id"] == "other-server"
     assert mock_delete_server.call_args.kwargs["server_name"] == "other-server"
 
+
 @pytest.mark.parametrize("metadata", [None, {}, {"deployed": "other"}, {"deployed": ""}])
 def test_delete_unmanaged_server_keeps_all_resources(
     runner, mock_openstack_connect, mock_pre_delete, mock_delete_server, metadata
@@ -202,7 +203,9 @@ def test_delete_unmanaged_server_keeps_all_resources(
 
     result = runner.invoke(cli, ["infra", "delete", "my-server"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code != 0, result.output
+    assert "not created with ewccli" in result.output
+    assert "--force" in result.output
     mock_pre_delete.assert_not_called()
     mock_delete_server.assert_not_called()
     mock_openstack_connect.return_value.network.update_ip.assert_not_called()
