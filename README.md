@@ -431,15 +431,15 @@ Attributes of particular interest during Item development and testing include:
 - `ewccli.externalIP` requests a public floating IP address for the target VM. Passing `--external-ip` or `--no-external-ip` on the command line overrides this catalog value; see [Command-line flags and override precedence](#command-line-flags-and-override-precedence) and [issue #220](#external-ip-override-fix-issue-220).
 - `sources`, which can be:
     - Public GIT repository URI
-    - Absolute path to a local directory with the Item. The path needs to point to an existing non-empty directory
+    - Absolute path to a local directory with the Item. The path needs to point to an existing non-empty directory. EWCCLI only reads this directory: it does not create or delete `env/`, `artifacts/`, `args` or inventory files in it (Ansible Runner files are kept in a temporary directory under `~/.ewccli/outputs`, removed after each run).
 - `values.inputSpec` is the list of inputs you want the user to be able to provide. Any input without default values is treated as required; users can set them when prompted during deployment, or by passing the `--item-inputs` arg as part of the deploy command.
 - `values.osImageName`, which can be:
     - The full name of one of the OpenStack image listed on the [EWC Knowledge Base](https://confluence.ecmwf.int/x/pU2xG)
     - The short name of the the OpenStack image; the EWCCLI will auto-resolve to the latest available minor version for the specified operative system
 - `values.osFlavorName` is the OpenStack flavor (e.g. `4cpu-4gbmem`) used as default for the target VM during deployment of an hub item; it can be overridden with the `--flavour-name` CLI flag. If omitted, the federee/region default flavour is used.
 - `values.osSecurityGroups` is a list of OpenStack Security Groups assigned to the target VM such that network traffic can reach it on certain ports. It can be overridden with the `--security-groups` CLI flag.
-- `values.pathToMainFile` is the relative path to your directory or repository
-- `values.pathToRequirementsFile` is the relative path to your directory or repository
+- `values.pathToMainFile` is the path of the Ansible playbook, relative to the root of your directory or repository. It must point to an existing file inside the Item: absolute paths, and paths that lead outside the Item through `..` or a symlink, are rejected before any VM is created (also with `--dry-run`).
+- `values.pathToRequirementsFile` is the path of the Ansible role requirements file, relative to the root of your directory or repository (default: `requirements.yml`). The same rules as for `pathToMainFile` apply, except that the file may be missing.
 
 
 ### Running a test
