@@ -17,6 +17,7 @@ from typing import Generator
 from typing import cast
 
 from collections import namedtuple
+from collections.abc import Mapping
 from pathlib import Path
 
 import openstack
@@ -45,6 +46,34 @@ ExternalIPResult = namedtuple("ExternalIPResult", "success changed")
 NetworkResult = namedtuple("NetworkResult", "success changed")
 
 _MAX_CHARACTERS_SERVER_NAME_OPENSTACK = 63
+
+# Value stored in server metadata when ewccli creates the VM.
+_DEPLOYED_BY_EWCCLI = "ewccli"
+
+UNMANAGED_SERVER_DELETE_MESSAGE = (
+    "The VM was not created with ewccli therefore is not deleted automatically with this command."
+    " Use --force if you want to delete it anyway."
+)
+
+
+def _server_metadata(server: object) -> Mapping[str, Any]:
+    """Return server metadata, or an empty mapping when it is absent."""
+    if server is None:
+        return {}
+
+    # Prefer the attribute. A MagicMock's .get() is another mock, which would
+    # hide metadata the tests assign directly.
+    metadata: Any = getattr(server, "metadata", None)
+    if metadata is None and isinstance(server, Mapping):
+        metadata = cast(Mapping[str, Any], server).get("metadata")
+    if isinstance(metadata, Mapping):
+        return cast(Mapping[str, Any], metadata)
+    return {}
+
+
+def is_ewccli_managed(server: object) -> bool:
+    """Return True when metadata records that ewccli created the server."""
+    return _server_metadata(server).get("deployed") == _DEPLOYED_BY_EWCCLI
 
 
 class OpenstackBackend:
@@ -323,7 +352,7 @@ class OpenstackBackend:
                             "delete_on_termination": True,
                         }
                     ],
-                    metadata={"deployed": "ewccli"},
+                    metadata={"deployed": _DEPLOYED_BY_EWCCLI},
                 )
 
                 time.sleep(5)
@@ -1013,13 +1042,7 @@ class OpenstackBackend:
         image_map = {image.id: image.name for image in conn.compute.images()}
 
         for server in conn.compute.servers():
-            if (
-                not (
-                    server.metadata.get("deployed")
-                    and server.metadata.get("deployed") == "ewccli"
-                )
-                and not show_all
-            ):
+            if not is_ewccli_managed(server) and not show_all:
                 continue
 
             image_id = server.image.get("id") if server.image else None
@@ -1070,16 +1093,20 @@ class OpenstackBackend:
         conn: openstack.connection.Connection,
         server_name: str,
         force: bool = False,
-        wait_time_s: int = 600,
         dry_run: bool = False,
+        server_info: Optional[Server] = None,
     ) -> Tuple[ServerResult, str]:
         """Delete an OpenStack server.
 
         :param conn: The OpenStack connection
         :param server_name: The server name
         :param force: if enabled, also machine not created with the CLI will be deleted.
-        :param wait_time_s: The maximum period to wait (for creation or deletion).
-        :returns: False on failure
+        :param dry_run: if enabled, nothing is deleted.
+        :param server_info: Server already resolved by the caller. When set, the name
+            is not looked up again. Cleanup stays in ``pre_delete_server``.
+        :returns: ``(ServerResult, message)``. ``changed`` is True only when the
+            server was deleted. ``success`` is False when the server exists, was
+            not created by ewccli, and ``force`` is false.
         """
         if dry_run:
             _LOGGER.warning(f"Dry run enabled. {server_name} won't be deleted.")
@@ -1094,7 +1121,8 @@ class OpenstackBackend:
         _LOGGER.info(f"Deleting... ({server_name})")
 
         # Verify if the server exists
-        server_info = conn.get_server(name_or_id=server_name)
+        if server_info is None:
+            server_info = conn.get_server(name_or_id=server_name)
 
         if not server_info:
             return (
@@ -1102,11 +1130,10 @@ class OpenstackBackend:
                 f"{server_name} VM doesn't exist on Openstack! No VM to delete.",
             )
 
-        if not server_info.metadata.get("deployed") and not force:
+        if not is_ewccli_managed(server_info) and not force:
             return (
-                ServerResult(True, False, 0),
-                "The VM was not created with ewccli therefore is not deleted automatically with this command."
-                " Use --force if you want to delete it anyway.",
+                ServerResult(False, False, 1),
+                UNMANAGED_SERVER_DELETE_MESSAGE,
             )
 
         # Delete the instance

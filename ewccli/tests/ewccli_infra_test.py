@@ -162,6 +162,48 @@ def test_filtered_by_metadata(conn, backend):
     assert result == {}
 
 
+def test_metadata_none_is_omitted(conn, backend):
+    server = make_server(
+        id="1",
+        name="bare",
+        status="ACTIVE",
+        metadata=None,
+        image=None,
+        key_name="test-keypair",
+        flavor={"original_name": "vm"},
+        addresses={},
+        security_groups=[],
+    )
+
+    conn.compute.servers.return_value = [server]
+    conn.compute.images.return_value = []
+
+    result = backend.list_servers(conn, show_all=False)
+
+    assert result == {}
+
+
+def test_metadata_none_is_listed_with_show_all(conn, backend):
+    server = make_server(
+        id="1",
+        name="bare",
+        status="ACTIVE",
+        metadata=None,
+        image=None,
+        key_name="test-keypair",
+        flavor={"original_name": "vm"},
+        addresses={},
+        security_groups=[],
+    )
+
+    conn.compute.servers.return_value = [server]
+    conn.compute.images.return_value = []
+
+    result = backend.list_servers(conn, show_all=True)
+
+    assert "1" in result
+
+
 def test_show_all(conn, backend):
     server = make_server(
         id="1",
