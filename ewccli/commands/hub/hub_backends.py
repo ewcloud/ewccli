@@ -8,9 +8,9 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import os
 import shutil
 import socket
-import sys
 import json
 import time
 from pathlib import Path
@@ -22,7 +22,10 @@ from openstack import connection
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
 from ewccli.enums import Federee
+from ewccli.commands.hub.hub_utils import github_repo_path_parts
+from ewccli.commands.hub.hub_utils import validated_repo_path
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
+from ewccli.backends.ansible.backend_ansible import ansible_private_data_dir
 from ewccli.logger import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -127,15 +130,14 @@ def check_github_repo_accessible(source: str) -> bool:
     Returns:
         bool: True if the repository is accessible, False otherwise.
     """
-    # Remove trailing .git if present
-    if source.endswith(".git"):
-        source = source[:-4]
+    parts = github_repo_path_parts(source)
+    if parts is None:
+        _LOGGER.error(f"❌ Not an HTTPS GitHub repository URL: [red]{source}[/red]")
+        return False
 
-    # Normalize trailing slash
-    source = source.rstrip("/")
-
-    # Build API URL
-    api_url = source.replace("https://github.com/", "https://api.github.com/repos/")
+    owner, repo = parts
+    source = f"https://github.com/{owner}/{repo}"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}"
 
     try:
         response = requests.get(api_url, timeout=5)
@@ -228,21 +230,102 @@ def _is_safe_git_ref(ref: Optional[str]) -> bool:
     """Check that a catalogue ref cannot be misread by Git.
 
     A leading dash would make Git parse the ref as a command-line option, and
-    a NUL byte cannot be passed as a process argument. A missing ref is safe,
-    since nothing is checked out in that case.
+    a NUL byte cannot be passed as a process argument. Git never allows ".."
+    in a ref name (see git check-ref-format), and as a revision it denotes a
+    range that cannot be checked out. A missing ref is safe, since nothing
+    is checked out in that case.
 
     :param ref: Git ref (tag, branch or commit) taken from the catalogue.
     :returns: True if the ref is missing or can be safely passed to Git.
     """
     if not ref:
         return True
-    return not ref.startswith("-") and "\x00" not in ref
+    return not ref.startswith("-") and "\x00" not in ref and ".." not in ref
+
+
+def _preflight_repo_path(ref: Optional[str], repo_path: Path) -> str:
+    """Validate the catalogue ref and repository path before touching disk.
+
+    The caller is expected to pass a path built by
+    ``resolve_item_cache_paths``; the checks here are defence in depth.
+
+    :param ref: Git ref (tag, branch or commit) taken from the catalogue.
+    :param repo_path: Repository working copy inside its cache directory.
+    :returns: An error message, or an empty string when both are valid.
+    """
+    if not _is_safe_git_ref(ref):
+        return "Invalid Git ref: expected a tag, branch or commit."
+
+    try:
+        if ".." in repo_path.parts:
+            raise ValueError(f"'{repo_path}' must not contain '..'.")
+        validated_repo_path(repo_path.parent, repo_path.name, repo_path.parent)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return f"Invalid repository deployment path: {exc}"
+    return ""
+
+
+def _source_access_error(source: str) -> str:
+    """Check that the item repository can be cloned.
+
+    :param source: Git repository URL to clone.
+    :returns: An error message, or an empty string when it is accessible.
+    """
+    if check_github_repo_accessible(source):
+        return ""
+    return f"The repository {source} is not accessible or does not exist."
+
+
+def _clone_and_checkout(
+    source: str, repo_path: Path, force: bool, ref: Optional[str]
+) -> Tuple[int, str]:
+    """Clone the item into its validated cache directory and checkout the ref.
+
+    :param source: Git repository URL to clone.
+    :param repo_path: Validated repository working copy.
+    :param force: When True, delete an existing clone before cloning again.
+    :param ref: Git ref (tag, branch or commit) to checkout after cloning.
+    :returns: Tuple of (return code, message).
+    """
+    # Directory path for outputs
+    dir_path = repo_path.parent
+    command_path = str(dir_path)
+    repo_name = repo_path.name
+
+    _LOGGER.info("Git clone item...")
+    ########################################################################
+    # Git clone item to the correct path
+    ########################################################################
+    dir_path.mkdir(parents=True, exist_ok=True)
+
+    if force and repo_path.exists():
+        # Delete the folder and all its contents
+        shutil.rmtree(repo_path)
+
+    return_code, message = _clone_repository(
+        source=source,
+        repo_name=repo_name,
+        command_path=command_path,
+        repo_path=repo_path,
+        force=force,
+        dry_run=False,
+    )
+
+    if return_code == 0 and ref:
+        return_code, message = _checkout_ref(
+            repo_path=repo_path,
+            repo_name=repo_name,
+            ref=ref,
+            command_path=command_path,
+            dry_run=False,
+        )
+
+    return return_code, message
 
 
 def git_clone_item(
     source: str,
-    repo_name: str,
-    command_path: str,
+    repo_path: Path,
     dry_run: bool = False,
     force: bool = False,
     ref: Optional[str] = None,
@@ -250,9 +333,10 @@ def git_clone_item(
     """Git clone item and checkout the requested ref.
 
     :param source: Git repository URL to clone.
-    :param repo_name: Name of the repository directory inside command_path.
-    :param command_path: Directory the repository is cloned into.
-    :param dry_run: When True, no action is performed.
+    :param repo_path: Repository working copy, as validated by
+        ``resolve_item_cache_paths``. Its parent is the item cache directory.
+    :param dry_run: When True, only the ref and path are validated: nothing
+        is cloned, deleted or fetched.
     :param force: When True, delete an existing clone before cloning again.
     :param ref: Git ref (tag, branch or commit) to checkout after cloning.
         When provided, the repository is always brought to this ref, even
@@ -263,52 +347,19 @@ def git_clone_item(
     ########################################################################
     # Prepare input for items
     ########################################################################
-    if dry_run:
+    # Side-effect-free checks run in dry-run mode too, so that a dry run
+    # rejects the same catalogue values as a real deployment.
+    error_message = _preflight_repo_path(ref, repo_path)
+    if dry_run and not error_message:
         return 0, "Dry run: skipping git clone..."
 
-    if not _is_safe_git_ref(ref):
-        return 1, "Invalid Git ref: expected a tag, branch or commit."
+    # Check the source before touching disk, so that an unreachable
+    # repository never costs the user their existing working copy.
+    error_message = error_message or _source_access_error(source)
+    if error_message:
+        return 1, error_message
 
-    _LOGGER.info("Git clone item...")
-    ########################################################################
-    # Git clone item to the correct path
-    ########################################################################
-
-    # Define the directory path for outputs
-    dir_path = Path(command_path)
-
-    # Create the directory if it doesn't exist
-    dir_path.mkdir(parents=True, exist_ok=True)
-
-    repo_path = Path(f"{command_path}/{repo_name}")
-
-    if force and repo_path.exists():
-        # Delete the folder and all its contents
-        shutil.rmtree(repo_path)
-
-    if not check_github_repo_accessible(source):
-        _LOGGER.error("The repository is not accessible or does not exist.")
-        sys.exit(1)
-
-    return_code, message = _clone_repository(
-        source=source,
-        repo_name=repo_name,
-        command_path=command_path,
-        repo_path=repo_path,
-        force=force,
-        dry_run=dry_run,
-    )
-
-    if return_code == 0 and ref:
-        return_code, message = _checkout_ref(
-            repo_path=repo_path,
-            repo_name=repo_name,
-            ref=ref,
-            command_path=command_path,
-            dry_run=dry_run,
-        )
-
-    return return_code, message
+    return _clone_and_checkout(source=source, repo_path=repo_path, force=force, ref=ref)
 
 
 def wait_for_ssh_ready(
@@ -368,6 +419,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     working_directory_path: str,
     extra_vars: str,
     env: Dict[str, str],
+    private_data_dir: str,
 ) -> int:
     """Run the item playbook, retrying on failure."""
     ansible_command = [
@@ -397,6 +449,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
             ],
             extra_vars=extra_vars,
             env=env,
+            private_data_dir=private_data_dir,
         )
 
         if return_code == 0:
@@ -414,6 +467,23 @@ def _run_ansible_attempts(  # noqa: CFQ002
             )
 
     return 1
+
+
+def _write_inventory(private_data_dir: str, server_name: str, ip_machine: str) -> str:
+    """Write the Ansible inventory of the item VM.
+
+    :param private_data_dir: Private ansible-runner directory owned by ewccli.
+    :param server_name: Inventory group name (the VM name).
+    :param ip_machine: IP address of the VM.
+    :returns: Absolute path of the inventory file.
+    """
+    hosts_file_path = os.path.join(private_data_dir, "hosts.ini")
+    inventory_content = f"[{server_name}]\n{ip_machine or ''}\n\n"
+    _LOGGER.debug(f"Saving inventory to {hosts_file_path}:\n{inventory_content}")
+
+    with open(hosts_file_path, "w") as f:
+        f.write(inventory_content)
+    return hosts_file_path
 
 
 def run_ansible_item(  # noqa: CFQ002
@@ -436,23 +506,6 @@ def run_ansible_item(  # noqa: CFQ002
     ansible_backend.install_ansible_roles(
         requirements_path=requirements_file_path, dry_run=dry_run
     )
-
-    # Create inventory file
-    if not ip_machine:
-        machine_ips = [""]
-    else:
-        machine_ips = [ip_machine]
-
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{working_directory_path}/{hosts_file_name}"
-    _LOGGER.debug(f"Saving {hosts_file_name} file to {hosts_file_path}")
-
-    inventory_content = f"[{server_name}]\n"
-    inventory_content += "\n".join(machine_ips) + "\n\n"
-    _LOGGER.debug(f"Inventory content {inventory_content}")
-
-    with open(hosts_file_path, "w") as f:
-        f.write(inventory_content)
 
     # ansible_command = [
     #     f"ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook -i {hosts_file_path} -u {username}"
@@ -493,37 +546,26 @@ def run_ansible_item(  # noqa: CFQ002
         )
         return 1
 
-    return _run_ansible_attempts(
-        item=item,
-        server_name=server_name,
-        username=username,
-        hosts_file_path=hosts_file_path,
-        ssh_private_key_path=ssh_private_key_path,
-        main_file_path=main_file_path,
-        working_directory_path=working_directory_path,
-        extra_vars=extra_vars,
-        env=env,
+    # Runner files and the inventory live in a private directory owned by
+    # ewccli; the item directory (possibly the user's own local source) is
+    # only read.
+    runner_parent = (
+        ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS
+        / ewc_hub_config.EWC_CLI_ANSIBLE_RUNNER_DIR_NAME
     )
-
-
-def run_post_ansible_operations(
-    item: str,
-    command_path: str,
-    repo_name: str,
-    server_name: str,
-    internal_ip_machine: str,
-) -> None:
-    """Run post ansible operation if something goes wrong."""
-    hosts_file_name = f"hosts-{item}.ini"
-    hosts_file_path = f"{command_path}/{repo_name}/{hosts_file_name}"
-
-    inventory_content = f"[{server_name}]\n"
-    inventory_content += "\n".join([internal_ip_machine]) + "\n\n"
-
-    _LOGGER.debug(f"Post run inventory content {inventory_content}")
-
-    with open(hosts_file_path, "w") as f:
-        f.write(inventory_content)
+    with ansible_private_data_dir(runner_parent) as private_data_dir:
+        return _run_ansible_attempts(
+            item=item,
+            server_name=server_name,
+            username=username,
+            hosts_file_path=_write_inventory(private_data_dir, server_name, ip_machine),
+            ssh_private_key_path=ssh_private_key_path,
+            main_file_path=main_file_path,
+            working_directory_path=working_directory_path,
+            extra_vars=extra_vars,
+            env=env,
+            private_data_dir=private_data_dir,
+        )
 
 
 def run_ansible_playbook_item(  # noqa: CFQ002

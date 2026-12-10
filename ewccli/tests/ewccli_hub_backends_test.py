@@ -16,6 +16,9 @@ import pytest
 import ewccli.commands.hub.hub_backends as hub_backends
 from ewccli.commands.hub.hub_backends import git_clone_item
 
+# Captured before the autouse fixture below replaces it.
+REAL_CHECK_GITHUB_REPO_ACCESSIBLE = hub_backends.check_github_repo_accessible
+
 
 @pytest.fixture
 def local_repo(tmp_path):
@@ -66,8 +69,7 @@ def test_fresh_clone_checks_out_ref(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
 
@@ -86,8 +88,7 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     # First run: clone at ref
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
     assert rc == 0
@@ -110,8 +111,7 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     # Second run without force: clone is skipped, but ref is re-checked-out
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
 
@@ -125,8 +125,7 @@ def test_unknown_ref_fails_with_clear_message(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="9.9.9",
     )
 
@@ -141,8 +140,7 @@ def test_no_ref_keeps_previous_behaviour(local_repo, tmp_path):
 
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
     )
 
     assert rc == 0
@@ -156,16 +154,14 @@ def test_force_reclones_and_checks_out_ref(local_repo, tmp_path):
 
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="1.0.0",
     )
     assert rc == 0
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         force=True,
         ref="1.0.0",
     )
@@ -180,8 +176,7 @@ def test_force_on_missing_clone_does_not_crash(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         force=True,
         ref="1.0.0",
     )
@@ -196,8 +191,7 @@ def test_dry_run_skips_everything(local_repo, tmp_path):
 
     rc, msg = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         dry_run=True,
         ref="1.0.0",
     )
@@ -223,8 +217,7 @@ def test_catalog_values_are_not_shell_commands(local_repo, tmp_path, field):
 
     rc, msg = git_clone_item(
         source=f"file://{source}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref=ref,
     )
 
@@ -245,8 +238,7 @@ def test_option_ref_rejected_before_force_delete(local_repo, tmp_path):
     marker.touch()
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
-        repo_name="itemrepo",
-        command_path=str(out),
+        repo_path=out / "itemrepo",
         ref="--output=INJECTED",
         force=True,
     )
@@ -294,9 +286,202 @@ def test_requirements_path_is_one_literal_argument(tmp_path, monkeypatch):
         ("-1.0.0", False),
         ("--output=INJECTED", False),
         ("1.0\x00.0", False),
+        ("1.0.0/../../../victim", False),
+        ("..\\victim", False),
+        ("v1..v2", False),
+        ("1.0.0.", True),
     ],
 )
 def test_is_safe_git_ref(ref, expected):
-    """Missing refs are safe; refs starting with a dash or containing NUL are not."""
+    """Missing refs are safe; refs starting with a dash, containing NUL or ".." are not."""
     assert hub_backends._is_safe_git_ref(ref) is expected
 
+@pytest.mark.parametrize("repo_name", ["..", "../victim", "a/../../victim"])
+def test_invalid_repo_name_has_no_side_effects(tmp_path, monkeypatch, repo_name):
+    """Defence in depth: git_clone_item re-checks the path it receives."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(
+        hub_backends, "_clone_repository", lambda **kwargs: pytest.fail("clone called")
+    )
+    rc, _ = git_clone_item("unused", out / "item-1" / repo_name, force=True)
+    assert rc != 0
+    assert not out.exists()
+
+
+def test_symlinked_repo_path_is_not_deleted(tmp_path, monkeypatch):
+    """A repository path that is a symlink is refused before rmtree."""
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    marker = victim / "keep.txt"
+    marker.write_text("unrelated data")
+    cache = tmp_path / "out" / "item-1"
+    cache.mkdir(parents=True)
+    (cache / "repo").symlink_to(victim, target_is_directory=True)
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+    rc, _ = git_clone_item("unused", cache / "repo", force=True)
+    assert rc != 0
+    assert marker.read_text() == "unrelated data"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://github.com/org/repo",
+        "https://github.com/org/repo.git",
+        "https://github.com/org/repo/",
+        "https://github.com/org/repo.git/",
+    ],
+)
+def test_accessibility_check_uses_normalised_api_url(monkeypatch, source):
+    """Trailing slashes and .git never leak into the GitHub API URL."""
+    calls = []
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        return type("Response", (), {"status_code": 200})()
+
+    monkeypatch.setattr(hub_backends.requests, "get", fake_get)
+    assert REAL_CHECK_GITHUB_REPO_ACCESSIBLE(source) is True
+    assert calls == ["https://api.github.com/repos/org/repo"]
+
+
+def test_inaccessible_source_keeps_existing_clone(local_repo, tmp_path, monkeypatch):
+    """--force must not delete the working copy when the source is unreachable."""
+    out = tmp_path / "out"
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}", repo_path=out / "itemrepo", ref="1.0.0"
+    )
+    assert rc == 0, msg
+    marker = out / "itemrepo" / "marker"
+    marker.write_text("keep me")
+
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: False)
+    monkeypatch.setattr(
+        hub_backends, "_clone_repository", lambda **kwargs: pytest.fail("clone called")
+    )
+    rc, msg = git_clone_item(
+        source="https://github.com/org/itemrepo",
+        repo_path=out / "itemrepo",
+        force=True,
+        ref="1.0.0",
+    )
+
+    assert rc != 0
+    assert "not accessible" in msg
+    assert marker.read_text() == "keep me"
+    assert _content(out) == "v1"
+
+
+def test_inaccessible_source_creates_no_directories(tmp_path, monkeypatch):
+    """The accessibility check runs before the cache directory is created."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: False)
+    rc, _ = git_clone_item(
+        source="https://github.com/org/itemrepo", repo_path=out / "item-1" / "repo"
+    )
+    assert rc != 0
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("item", ["../../escape", "a/b", ".."])
+@pytest.mark.parametrize("outcome", ["success", "failure", "error"])
+def test_inventory_and_runner_files_stay_out_of_item(tmp_path, monkeypatch, item, outcome):
+    """The inventory lives in a private runner dir, removed after every run."""
+    from unittest.mock import MagicMock
+
+    from ewccli.configuration import config as ewc_hub_config
+
+    outputs = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", outputs)
+    work = tmp_path / "work" / "item"
+    work.mkdir(parents=True)
+    monkeypatch.setattr(hub_backends, "wait_for_ssh_ready", lambda *_, **__: True)
+    monkeypatch.setattr(hub_backends.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(
+        hub_backends.ansible_backend, "install_ansible_roles", lambda **__: (0, "")
+    )
+    inventories = []
+
+    def run_live(**kwargs):
+        inventory = Path(kwargs["cmdline"][2])
+        inventories.append((inventory, inventory.read_text()))
+        assert kwargs["working_directory_path"] == str(work)
+        assert inventory.parent == Path(kwargs["private_data_dir"])
+        if outcome == "error":
+            raise RuntimeError("runner crashed")
+        return 0 if outcome == "success" else 2
+
+    monkeypatch.setattr(
+        hub_backends.ansible_backend, "run_ansible_live", MagicMock(side_effect=run_live)
+    )
+
+    def deploy():
+        return hub_backends.run_ansible_item(
+            item=item,
+            item_inputs=None,
+            server_name="server",
+            ip_machine="10.0.0.5",
+            username="cloud-user",
+            main_file_path=str(work / "main.yml"),
+            requirements_file_path=str(work / "requirements.yml"),
+            working_directory_path=str(work),
+            ssh_private_key_path=str(tmp_path / "key"),
+        )
+
+    if outcome == "error":
+        with pytest.raises(RuntimeError):
+            deploy()
+    else:
+        assert deploy() == (0 if outcome == "success" else 1)
+
+    inventory, content = inventories[0]
+    assert inventory.parent.parent == outputs / "runner"
+    assert content == "[server]\n10.0.0.5\n\n"
+    assert not any(work.iterdir())
+    assert not any((outputs / "runner").iterdir())
+    assert sorted(p.name for p in tmp_path.rglob("*")) == sorted(
+        ["outputs", "runner", "work", "item"]
+    )
+
+
+@pytest.mark.parametrize(
+    "ref,repo_name", [("--output=INJECTED", "itemrepo"), ("1.0.0", "..")]
+)
+def test_dry_run_still_validates(tmp_path, monkeypatch, ref, repo_name):
+    """A dry run rejects what a real run rejects, without network or disk use."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+    rc, msg = git_clone_item(
+        source="https://github.com/org/itemrepo",
+        repo_path=out / "item-1" / repo_name,
+        dry_run=True,
+        ref=ref,
+    )
+    assert rc != 0
+    assert "Dry run" not in msg
+    assert not out.exists()
+
+
+def test_dry_run_valid_values_skip_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+    rc, msg = git_clone_item(
+        source="https://github.com/org/itemrepo",
+        repo_path=tmp_path / "out" / "item-1" / "itemrepo",
+        dry_run=True,
+        ref="1.0.0",
+    )
+    assert rc == 0
+    assert "Dry run" in msg
+    assert not (tmp_path / "out").exists()

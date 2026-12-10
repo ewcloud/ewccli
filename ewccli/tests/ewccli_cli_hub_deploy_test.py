@@ -115,6 +115,7 @@ spec:
         technology: Ansible Playbook
       values:
         inputSpec: []
+        pathToMainFile: playbook.yml
       ewccli: {}
 """
     )
@@ -528,3 +529,296 @@ def test_hub_deploy_explicit_flag_beats_env_var(
 
     assert result.exit_code == 0, result.output
     assert server_inputs.external_ip is expected
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "release/v1", "x/../../victim", "..\\victim"])
+def test_deploy_encodes_cache_component(runner, tmp_path, monkeypatch, version):
+    import yaml
+
+    catalog = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
+    data = yaml.safe_load(catalog.read_text())
+    data["spec"]["items"]["ssh-bastion-flavour"]["version"] = version
+    catalog.write_text(yaml.safe_dump(data))
+    root = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    with patch("ewccli.commands.hub.hub_command.git_clone_item") as clone:
+        clone.return_value = (1, "stop before deployment")
+        runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour", "--force"])
+    kwargs = clone.call_args.kwargs
+    repo_path = kwargs["repo_path"]
+    cache = repo_path.parent
+    assert cache.parent == root
+    assert repo_path.name == "ssh-bastion-flavour"
+    assert "\\" not in cache.name
+    assert kwargs["ref"] == version
+    assert kwargs["force"] is True
+    if version == "1.0.0":
+        assert cache.name == "ssh-bastion-flavour-1.0.0"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://github.com/ewcloud/ssh-bastion-flavour/",
+        "https://github.com/ewcloud/ssh-bastion-flavour.git/",
+    ],
+)
+def test_deploy_trailing_slash_source_clones_into_repo_dir(
+    runner, tmp_path, monkeypatch, source
+):
+    """A source accepted by classify_source is cloned into <cache>/<repo>."""
+    import yaml
+
+    catalog = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
+    data = yaml.safe_load(catalog.read_text())
+    data["spec"]["items"]["ssh-bastion-flavour"]["sources"] = [source]
+    catalog.write_text(yaml.safe_dump(data))
+    root = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    with patch("ewccli.commands.hub.hub_command.git_clone_item") as clone:
+        clone.return_value = (1, "stop before deployment")
+        runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour"])
+    kwargs = clone.call_args.kwargs
+    assert kwargs["source"] == source
+    assert kwargs["repo_path"] == (
+        root / "ssh-bastion-flavour-1.0.0" / "ssh-bastion-flavour"
+    )
+
+
+def test_deploy_inaccessible_source_is_a_click_error(runner, tmp_path, monkeypatch):
+    """An unreachable repository is reported as a CLI error, not a bare exit."""
+    import ewccli.commands.hub.hub_backends as hub_backends
+
+    monkeypatch.setattr(
+        ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", tmp_path / "outputs"
+    )
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: False)
+    with patch("ewccli.commands.hub.hub_command.create_server_command") as create:
+        result = runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour", "--force"])
+    assert result.exit_code == 1
+    # The rich error panel wraps lines; match a single word.
+    assert "accessible" in result.output
+    create.assert_not_called()
+    assert not (tmp_path / "outputs").exists()
+
+
+# -----------------------------
+# Catalogue file paths are confined to the item directory (#231)
+# -----------------------------
+@pytest.fixture
+def hub_deploy_local_item(runner, tmp_path):
+    """Deploy a local-directory item with custom ``values``.
+
+    Returns a helper ``run(values, args=())`` giving
+    ``(result, create_server_mock, ansible_mock)``.
+    """
+    source_dir = tmp_path / "item-source"
+    (source_dir / "playbooks").mkdir(parents=True)
+    (source_dir / "playbooks" / "main.yml").write_text("---\n")
+    (source_dir / "requirements.yml").write_text("---\n")
+    outside = tmp_path / "outside.yml"
+    outside.write_text("---\n")
+    (source_dir / "escape.yml").symlink_to(outside)
+
+    with (
+        patch("ewccli.commands.hub.hub_command.load_hub_items") as mock_load,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as mock_backend,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as mock_create,
+        patch(
+            "ewccli.commands.hub.hub_command.run_ansible_playbook_item"
+        ) as mock_ansible,
+    ):
+        mock_backend.return_value.connect.return_value = MagicMock()
+        mock_create.return_value = (
+            0,
+            "OK",
+            {
+                "internal_ip_machine": "10.0.0.5",
+                "external_ip_machine": None,
+                "normalized_image_name": "Ubuntu-22.04",
+            },
+        )
+        mock_ansible.return_value = (0, "OK")
+
+        def run(values, args=()):
+            mock_load.return_value = {
+                "test-item": {
+                    "version": "1.0.0",
+                    "description": "Test item for catalogue file paths",
+                    "sources": [str(source_dir)],
+                    "annotations": {
+                        "others": "EWCCLI-compatible",
+                        "technology": "Ansible Playbook",
+                    },
+                    "values": {"inputSpec": [], "osImageName": "Ubuntu-22.04", **values},
+                    "ewccli": {},
+                }
+            }
+            result = runner.invoke(cli, ["hub", "deploy", "test-item", *args])
+            return result, mock_create, mock_ansible
+
+        yield run, source_dir
+
+
+@pytest.mark.parametrize(
+    "key", ["pathToMainFile", "pathToRequirementsFile"]
+)
+@pytest.mark.parametrize(
+    "value",
+    ["../outside.yml", "playbooks/../../outside.yml", "/etc/passwd", "escape.yml", "", "a\0b"],
+)
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_item_file_outside_item_is_rejected(hub_deploy_local_item, key, value, dry_run):
+    """Paths leaving the item are refused before any cloud resource is created."""
+    run, _ = hub_deploy_local_item
+    values = {"pathToMainFile": "playbooks/main.yml", key: value}
+    result, create, ansible = run(values, args=("--dry-run",) if dry_run else ())
+    assert result.exit_code == 1
+    assert key in result.output
+    create.assert_not_called()
+    ansible.assert_not_called()
+
+
+def test_missing_main_file_is_rejected_before_server(hub_deploy_local_item):
+    run, _ = hub_deploy_local_item
+    result, create, ansible = run({"pathToMainFile": "playbooks/missing.yml"})
+    assert result.exit_code == 1
+    assert "pathToMainFile" in result.output
+    create.assert_not_called()
+
+
+def test_unset_main_file_is_rejected_before_server(hub_deploy_local_item):
+    run, _ = hub_deploy_local_item
+    result, create, ansible = run({})
+    assert result.exit_code == 1
+    assert "pathToMainFile" in result.output
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "values,main,requirements",
+    [
+        ({"pathToMainFile": "playbooks/main.yml"}, "playbooks/main.yml", "requirements.yml"),
+        (
+            {
+                "pathToMainFile": "./playbooks/main.yml",
+                "pathToRequirementsFile": "playbooks/../requirements.yml",
+            },
+            "playbooks/main.yml",
+            "playbooks/../requirements.yml",
+        ),
+    ],
+)
+def test_nested_item_files_are_accepted(hub_deploy_local_item, values, main, requirements):
+    run, source_dir = hub_deploy_local_item
+    result, create, ansible = run(values)
+    assert result.exit_code == 0, result.output
+    create.assert_called_once()
+    kwargs = ansible.call_args.kwargs
+    assert kwargs["main_file_path"] == str(source_dir / main)
+    assert kwargs["requirements_file_path"] == str(source_dir / requirements)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"version": "--upload-pack=touch INJECTED"},
+        {"sources": ["https://github.com/ewcloud/.."]},
+        {"values": {"inputSpec": [], "pathToMainFile": "../outside.yml"}},
+    ],
+    ids=["option-ref", "repo-name", "main-file"],
+)
+def test_dry_run_rejects_invalid_catalogue_values(runner, tmp_path, monkeypatch, values):
+    """--dry-run reports the error a real deployment would raise."""
+    import yaml
+
+    import ewccli.commands.hub.hub_backends as hub_backends
+
+    catalog = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
+    data = yaml.safe_load(catalog.read_text())
+    data["spec"]["items"]["ssh-bastion-flavour"].update(values)
+    catalog.write_text(yaml.safe_dump(data))
+    root = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    monkeypatch.setattr(
+        hub_backends,
+        "check_github_repo_accessible",
+        lambda source: pytest.fail("network check called"),
+    )
+
+    result = runner.invoke(cli, ["hub", "deploy", "ssh-bastion-flavour", "--dry-run"])
+
+    assert result.exit_code == 1, result.output
+    assert "Dry run: skipping OpenStack" not in result.output
+    assert not root.exists()
+
+
+# -----------------------------
+# Issue #231 reproduction
+# -----------------------------
+def test_issue_231_force_deploy_cannot_delete_outside_outputs(
+    runner, tmp_path, monkeypatch
+):
+    """`ewc hub --path-to-catalog <catalogue> deploy <item> --force` with a
+    traversing version leaves the victim directory alone and creates no VM.
+    """
+    import yaml
+
+    import ewccli.commands.hub.hub_backends as hub_backends
+
+    root = tmp_path / "home" / ".ewccli" / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", root)
+    version = "1.0.0/../../../victim"
+    repo = "ssh-bastion-flavour"
+
+    # Before the fix, the clone path was built by string concatenation and
+    # resolved to <tmp>/home/victim/<repo>, which --force deleted.
+    victim = Path(f"{root}/{repo}-{version}/{repo}").resolve()
+    assert victim == tmp_path / "home" / "victim" / repo
+    victim.mkdir(parents=True)
+    (victim / "keep.txt").write_text("unrelated data")
+
+    catalogue = tmp_path / "custom_catalog.yaml"
+    catalogue.write_text(
+        yaml.safe_dump(
+            {
+                "spec": {
+                    "items": {
+                        repo: {
+                            "version": version,
+                            "sources": [f"https://github.com/ewcloud/{repo}"],
+                            "annotations": {
+                                "others": "EWCCLI-compatible",
+                                "technology": "Ansible Playbook",
+                            },
+                            "values": {
+                                "inputSpec": [],
+                                "pathToMainFile": "playbook.yml",
+                            },
+                            "ewccli": {},
+                        }
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(hub_backends, "check_github_repo_accessible", lambda s: True)
+
+    with (
+        patch(
+            "ewccli.commands.hub.hub_backends.run_command_from_host",
+            side_effect=AssertionError("git must not run"),
+        ),
+        patch("ewccli.commands.hub.hub_command.create_server_command") as create,
+    ):
+        result = runner.invoke(
+            cli,
+            ["hub", "--path-to-catalog", str(catalogue), "deploy", repo, "--force"],
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "Invalid Git ref" in result.output
+    create.assert_not_called()
+    assert (victim / "keep.txt").read_text() == "unrelated data"
+    assert sorted(p.name for p in victim.parent.rglob("*")) == sorted([repo, "keep.txt"])
+    assert not root.exists()

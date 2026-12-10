@@ -40,6 +40,10 @@ class EWCCLIConfiguration:
 
     EWC_CLI_DEFAULT_PATH_INPUTS = EWC_CLI_BASE_PATH / "inputs"
     EWC_CLI_DEFAULT_PATH_OUTPUTS = EWC_CLI_BASE_PATH / "outputs"
+    # Parent of the private ansible-runner directories, inside the outputs
+    # directory. Item cache directories are named "<item>-<version>", so a
+    # name without "-" never collides with them.
+    EWC_CLI_ANSIBLE_RUNNER_DIR_NAME = "runner"
 
     # CPU images
     EWC_CLI_CPU_IMAGES = [
