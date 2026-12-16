@@ -29,7 +29,7 @@ _MAX_ECHO_LENGTH = 60
 
 SUPPORTED_TYPES_HINT = (
     "Supported inputSpec types: str, int, float, bool, List[T], Dict[str, T], "
-    "Optional[T], Union[T1, T2, ...] and T1 | T2. "
+    "Optional[T] and Union[T1, T2, ...]. "
     "See 'Item input types' in the ewccli README."
 )
 
@@ -91,10 +91,10 @@ def _resolve_union_member(node: ast.expr) -> Any:
 
 
 def _union_of(members: List[Any]) -> Any:
-    """Build the union of a runtime list of types (``T1 | T2 | ...``).
+    """Build the union of a runtime list of types.
 
-    Repeated members collapse as in standard typing (``str | str`` is ``str``), but a
-    union of only ``None`` is rejected, as a bare ``None`` is.
+    Repeated members collapse as in standard typing (``Union[str, str]`` is ``str``),
+    but a union of only ``None`` is rejected, as a bare ``None`` is.
     """
     union = reduce(operator.or_, members)
     if union is type(None):
@@ -102,13 +102,13 @@ def _union_of(members: List[Any]) -> Any:
     return union
 
 
-def _resolve_bit_or(node: ast.BinOp) -> Any:
-    """Resolve the ``T1 | T2`` union syntax."""
-    if not isinstance(node.op, ast.BitOr):
-        raise CatalogTypeError("only '|' may combine types")
-    return _union_of(
-        [_resolve_union_member(node.left), _resolve_union_member(node.right)]
-    )
+def _reject_operator(node: ast.BinOp) -> Any:
+    """Reject operators between types, pointing ``T1 | T2`` to ``Union``."""
+    if isinstance(node.op, ast.BitOr):
+        raise CatalogTypeError(
+            "'|' is not supported; use Union[T1, T2, ...] or Optional[T] instead"
+        )
+    raise CatalogTypeError(f"'{shorten(ast.unparse(node))}' is not a supported type")
 
 
 def _expect_arguments(name: str, arguments: List[ast.expr], count: int) -> None:
@@ -168,7 +168,7 @@ def _resolve_subscript(node: ast.Subscript) -> Any:
 
 _NODE_HANDLERS: Dict[type, Callable[[Any], Any]] = {
     ast.Name: _resolve_name,
-    ast.BinOp: _resolve_bit_or,
+    ast.BinOp: _reject_operator,
     ast.Subscript: _resolve_subscript,
 }
 

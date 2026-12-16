@@ -38,8 +38,6 @@ from ewccli.commands.hub.hub_catalog_types import (
         ("Optional[List[str]]", Optional[list[str]]),
         ("Union[str, int]", Union[str, int]),
         ("Union[str, int, None]", Optional[Union[str, int]]),
-        ("str | None", Optional[str]),
-        ("str | int | None", Optional[Union[str, int]]),
     ],
 )
 def test_supported_declarations(type_expr, expected):
@@ -78,6 +76,10 @@ def test_supported_declarations(type_expr, expected):
         "type[str]",
         "optional[str]",
         "union[str, int]",
+        "str | None",
+        "str | int",
+        "List[str | int]",
+        "Optional[str | int]",
         # Unsupported typing constructs and spellings.
         "Literal['a', 'b']",
         "Annotated[str, 'x']",
@@ -254,7 +256,23 @@ def test_disallowed_types_suggest_the_supported_replacement(type_expr, message):
 
 
 @pytest.mark.parametrize(
-    "type_expr", ["None | None", "Union[None, None]", "Optional[None | None]"]
+    "type_expr", ["str | None", "str | int", "None | None", "List[str | int]"]
+)
+def test_pipe_union_syntax_suggests_union_or_optional(type_expr):
+    with pytest.raises(
+        CatalogTypeError,
+        match="'\\|' is not supported; use Union\\[T1, T2, ...\\] or Optional\\[T\\]",
+    ):
+        parse_catalog_type(type_expr)
+
+
+def test_other_operators_are_reported_as_unsupported():
+    with pytest.raises(CatalogTypeError, match="'str & int' is not a supported type"):
+        parse_catalog_type("str & int")
+
+
+@pytest.mark.parametrize(
+    "type_expr", ["Union[None, None]", "Optional[Union[None, None]]"]
 )
 def test_null_only_unions_are_rejected(type_expr):
     with pytest.raises(CatalogTypeError, match="other than None"):
@@ -264,11 +282,10 @@ def test_null_only_unions_are_rejected(type_expr):
 @pytest.mark.parametrize(
     "type_expr,expected",
     [
-        ("str | str", str),
+        ("Union[str, str]", str),
         ("Union[str, int, str]", Union[str, int]),
-        ("str | int | str", Union[str, int]),
         ("Optional[Union[str, None]]", Optional[str]),
-        ("Optional[str] | None", Optional[str]),
+        ("Union[Optional[str], None]", Optional[str]),
         ("Optional[Optional[str]]", Optional[str]),
     ],
 )

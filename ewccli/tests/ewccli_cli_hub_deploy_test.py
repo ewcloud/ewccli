@@ -395,6 +395,7 @@ spec:
         # Disallowed by maintainer agreement: an invalid type never falls back to Any.
         ("Any", "'Any' is not a supported type; declare a concrete type instead"),
         ("list[str]", "'list' is not a supported type; use List[T] instead"),
+        ("str | None", "'|' is not supported; use Union[T1, T2, ...] or Optional[T]"),
     ],
 )
 def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
