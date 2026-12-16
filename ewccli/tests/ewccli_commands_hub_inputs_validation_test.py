@@ -426,6 +426,9 @@ def test_categorize_item_inputs_does_not_mutate_deploy_params():
         "List[",
         "Optional[int, str]",
         "int[str]",
+        "Any",
+        "list[str]",
+        "dict",
     ],
 )
 def test_catalog_type_expressions_are_rejected_without_execution(tmp_path, expression):
@@ -445,12 +448,11 @@ def test_catalog_type_expressions_are_rejected_without_execution(tmp_path, expre
         ("int", 3),
         ("float", 1.5),
         ("bool", True),
-        ("Any", {"x": 1}),
         ("List[str]", ["a"]),
         ("Optional[List[str]]", None),
         ("Union[str, int]", 2),
         ("Dict[str, List[int]]", {"a": [1]}),
-        ("list[dict[str, int]]", [{"a": 1}]),
+        ("List[Dict[str, int]]", [{"a": 1}]),
         ("str | None", None),
         ("str | int", 1),
     ],
@@ -465,7 +467,7 @@ def test_supported_catalog_type_declarations(type_expr, value):
     [
         ("Union[str, int]", []),
         ("Dict[str, List[int]]", {"a": ["bad"]}),
-        ("list[dict[str, int]]", [{"a": "bad"}]),
+        ("List[Dict[str, int]]", [{"a": "bad"}]),
         ("str | None", []),
     ],
 )

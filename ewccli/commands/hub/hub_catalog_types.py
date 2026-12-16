@@ -28,9 +28,9 @@ MAX_TYPE_DECLARATION_LENGTH = 200
 _MAX_ECHO_LENGTH = 60
 
 SUPPORTED_TYPES_HINT = (
-    "Supported inputSpec types: str, int, float, bool, Any, List[T], Dict[str, T], "
-    "Optional[T], Union[T1, T2, ...] and T1 | T2 (list, dict, list[T] and dict[str, T] "
-    "are also accepted). See 'Item input types' in the ewccli README."
+    "Supported inputSpec types: str, int, float, bool, List[T], Dict[str, T], "
+    "Optional[T], Union[T1, T2, ...] and T1 | T2. "
+    "See 'Item input types' in the ewccli README."
 )
 
 _SCALAR_TYPES: Dict[str, Any] = {
@@ -38,11 +38,15 @@ _SCALAR_TYPES: Dict[str, Any] = {
     "int": int,
     "float": float,
     "bool": bool,
-    "Any": Any,
-    "list": list,
-    "List": list,
-    "dict": dict,
-    "Dict": dict,
+}
+
+# Names the maintainers explicitly disallowed, with the supported replacement.
+_REPLACEMENT_HINTS: Dict[str, str] = {
+    "Any": "declare a concrete type instead",
+    "List": "use List[T] instead",
+    "list": "use List[T] instead",
+    "Dict": "use Dict[str, T] instead",
+    "dict": "use Dict[str, T] instead",
 }
 
 
@@ -65,10 +69,17 @@ def _resolve(node: ast.expr) -> Any:
     return handler(node)
 
 
+def _unsupported(name: str) -> CatalogTypeError:
+    """Return the error for an unsupported type name, suggesting a replacement if any."""
+    hint = _REPLACEMENT_HINTS.get(name)
+    suffix = f"; {hint}" if hint else ""
+    return CatalogTypeError(f"'{shorten(name)}' is not a supported type{suffix}")
+
+
 def _resolve_name(node: ast.Name) -> Any:
     """Resolve a plain type name such as ``str``."""
     if node.id not in _SCALAR_TYPES:
-        raise CatalogTypeError(f"'{shorten(node.id)}' is not a supported type")
+        raise _unsupported(node.id)
     return _SCALAR_TYPES[node.id]
 
 
@@ -136,9 +147,7 @@ def _build_union(arguments: List[ast.expr]) -> Any:
 
 
 _GENERIC_BUILDERS: Dict[str, Callable[[List[ast.expr]], Any]] = {
-    "list": _build_list,
     "List": _build_list,
-    "dict": _build_dict,
     "Dict": _build_dict,
     "Optional": _build_optional,
     "Union": _build_union,
@@ -150,12 +159,9 @@ def _resolve_subscript(node: ast.Subscript) -> Any:
     generic = node.value.id if isinstance(node.value, ast.Name) else None
     builder = _GENERIC_BUILDERS.get(generic) if generic else None
     if builder is None:
-        reason = (
-            "does not take type parameters"
-            if generic in _SCALAR_TYPES
-            else "is not a supported type"
-        )
-        raise CatalogTypeError(f"'{shorten(ast.unparse(node.value))}' {reason}")
+        if generic in _SCALAR_TYPES:
+            raise CatalogTypeError(f"'{generic}' does not take type parameters")
+        raise _unsupported(ast.unparse(node.value))
     arguments = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
     return builder(arguments)
 

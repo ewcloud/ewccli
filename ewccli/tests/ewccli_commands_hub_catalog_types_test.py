@@ -8,7 +8,7 @@
 
 """Tests for parsing catalogue inputSpec type declarations (issue #229)."""
 
-from typing import Any, Optional, Union
+from typing import Optional, Union
 
 import pytest
 from pydantic import ValidationError, create_model
@@ -30,16 +30,12 @@ from ewccli.commands.hub.hub_catalog_types import (
         ("int", int),
         ("float", float),
         ("bool", bool),
-        ("Any", Any),
-        ("list", list),
-        ("dict", dict),
         (" str ", str),
         ("List[str]", list[str]),
-        ("list[int]", list[int]),
         ("Dict[str, int]", dict[str, int]),
-        ("dict[str, List[str]]", dict[str, list[str]]),
+        ("Dict[str, List[str]]", dict[str, list[str]]),
+        ("List[Dict[str, Optional[int]]]", list[dict[str, Optional[int]]]),
         ("Optional[List[str]]", Optional[list[str]]),
-        ("Optional[Any]", Optional[Any]),
         ("Union[str, int]", Union[str, int]),
         ("Union[str, int, None]", Optional[Union[str, int]]),
         ("str | None", Optional[str]),
@@ -67,6 +63,21 @@ def test_supported_declarations(type_expr, expected):
         "List[...]",
         "Dict[List[int], str]",
         "Dict[int, str]",
+        # Disallowed by the maintainers: no unchecked values, no lowercase generics.
+        "Any",
+        "Optional[Any]",
+        "List[Any]",
+        "Dict[str, Any]",
+        "list",
+        "dict",
+        "List",
+        "Dict",
+        "list[int]",
+        "dict[str, int]",
+        "Dict[str, list[str]]",
+        "type[str]",
+        "optional[str]",
+        "union[str, int]",
         # Unsupported typing constructs and spellings.
         "Literal['a', 'b']",
         "Annotated[str, 'x']",
@@ -216,10 +227,28 @@ def test_build_input_model_names_the_field_when_building_fails(monkeypatch):
         ("Lisst[int]", "'Lisst' is not a supported type"),
         ("typing.List[str]", "'typing.List' is not a supported type"),
         ("str[int]", "'str' does not take type parameters"),
-        ("Any[int]", "'Any' does not take type parameters"),
+        ("Any[int]", "'Any' is not a supported type"),
     ],
 )
 def test_unknown_generic_is_reported_as_unsupported(type_expr, message):
+    with pytest.raises(CatalogTypeError, match=message):
+        parse_catalog_type(type_expr)
+
+
+@pytest.mark.parametrize(
+    "type_expr,message",
+    [
+        ("Any", "'Any' is not a supported type; declare a concrete type instead"),
+        ("Optional[Any]", "'Any' is not a supported type; declare a concrete"),
+        ("list", "'list' is not a supported type; use List\\[T\\] instead"),
+        ("List", "'List' is not a supported type; use List\\[T\\] instead"),
+        ("list[int]", "'list' is not a supported type; use List\\[T\\] instead"),
+        ("dict", "'dict' is not a supported type; use Dict\\[str, T\\] instead"),
+        ("Dict", "'Dict' is not a supported type; use Dict\\[str, T\\] instead"),
+        ("dict[str, int]", "'dict' is not a supported type; use Dict\\[str, T\\]"),
+    ],
+)
+def test_disallowed_types_suggest_the_supported_replacement(type_expr, message):
     with pytest.raises(CatalogTypeError, match=message):
         parse_catalog_type(type_expr)
 

@@ -450,9 +450,8 @@ Type declarations are parsed, never executed, and only the following are support
 | Declaration | Accepts |
 |-------------|---------|
 | `str`, `int`, `float`, `bool` | A single value of that type, or one that converts to it (see below) |
-| `Any` | Any value (no check) |
-| `List[T]` or `list[T]` | A list whose elements are `T` (`list` alone: any list) |
-| `Dict[str, T]` or `dict[str, T]` | A mapping from strings to `T` (`dict` alone: any mapping) |
+| `List[T]` | A list whose elements are `T` |
+| `Dict[str, T]` | A mapping from strings to `T` |
 | `Optional[T]` | `T` or `null` |
 | `Union[T1, T2, ...]` or `T1 \| T2` | Any of the listed types (`None` may be one of them, but not the only one) |
 
@@ -460,7 +459,7 @@ Type declarations are parsed, never executed, and only the following are support
 
 Values are checked in pydantic's lax mode, so a value that converts to the declared type without loss is accepted: `"5"`, `5.0` or `true` for `int`, `"1.5"` or `3` for `float`, `"yes"`, `"off"` or `1` for `bool`, and `["1"]` for `List[int]`. The value is passed to the playbook as given, not converted, so playbooks should not rely on the exact type. Values given in `--item-inputs` are read as YAML, so `replicas=5` is already the integer `5`.
 
-Anything else, such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name, is a catalogue error. `ewc hub deploy` then stops before cloning the Item or creating any resource, and names the Item and the offending input.
+Anything else is a catalogue error. This includes `Any` (every input must have a concrete type), bare `List` or `Dict` without type parameters, lowercase generics such as `list`, `dict`, `list[T]` or `dict[str, T]`, and other constructs such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name. An unsupported type is never treated as `Any`: `ewc hub deploy` stops before cloning the Item or creating any resource, and names the Item and the offending input.
 
 The following are catalogue errors too:
 - an entry without a `type`;
