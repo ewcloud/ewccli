@@ -359,7 +359,7 @@ def test_validate_item_rejects_compatible_but_not_deployable():
 # -----------------------------
 # Catalogue inputSpec type declarations (issue #229)
 # -----------------------------
-def _write_catalog(tmp_path, type_declaration, input_name="a"):
+def _write_catalog(tmp_path, type_declaration, input_name="a", output_spec=""):
     catalog = tmp_path / "bad-items.yaml"
     catalog.write_text(
         f"""
@@ -376,6 +376,7 @@ spec:
         inputSpec:
           - name: {input_name}
             type: {type_declaration}
+{output_spec}
       ewccli: {{}}
 """
     )
@@ -430,7 +431,7 @@ def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
     assert f"Invalid catalogue entry for item 'typed-item' in {catalog}" in result.output
     assert "input 'a'" in result.output
     assert expected in result.output
-    assert "Supported inputSpec types" in result.output
+    assert "Supported inputSpec and outputSpec types" in result.output
     assert not marker.exists()
     m_clone.assert_not_called()
     m_openstack.assert_not_called()
@@ -450,6 +451,77 @@ def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
                 str(catalog),
                 "deploy",
                 "typed-item",
+                "--dry-run",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    m_clone.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "output_type,expected",
+    [
+        ("Any", "output 'result' declares type 'Any': 'Any' is not a supported type"),
+        ("str | None", "output 'result' declares type 'str | None': '|' is not"),
+        ("Set[int]", "output 'result' declares type 'Set[int]'"),
+    ],
+)
+def test_deploy_aborts_on_invalid_output_type_before_any_side_effect(
+    runner, tmp_path, output_type, expected
+):
+    """outputSpec types follow the same rules as inputSpec types (task 7 of #229)."""
+    output_spec = f"""        outputSpec:
+          - name: result
+            type: {output_type}"""
+    catalog = _write_catalog(tmp_path, "str", output_spec=output_spec)
+
+    with (
+        patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as m_openstack,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as m_create,
+    ):
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--item-inputs",
+                "a=x",
+            ],
+            env={"COLUMNS": "500"},
+        )
+
+    assert result.exit_code == 1, result.output
+    assert f"Invalid catalogue entry for item 'typed-item' in {catalog}" in result.output
+    assert expected in result.output
+    assert "Supported inputSpec and outputSpec types" in result.output
+    m_clone.assert_not_called()
+    m_openstack.assert_not_called()
+    m_create.assert_not_called()
+
+
+def test_deploy_accepts_supported_output_type(runner, tmp_path):
+    output_spec = """        outputSpec:
+          - name: result
+            type: Optional[Dict[str, List[int]]]"""
+    catalog = _write_catalog(tmp_path, "str", output_spec=output_spec)
+
+    with patch("ewccli.commands.hub.hub_command.git_clone_item") as m_clone:
+        m_clone.return_value = (0, "")
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "--path-to-catalog",
+                str(catalog),
+                "deploy",
+                "typed-item",
+                "--item-inputs",
+                "a=x",
                 "--dry-run",
             ],
         )

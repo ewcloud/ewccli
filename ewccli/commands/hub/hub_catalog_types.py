@@ -6,7 +6,7 @@
 # See the LICENSE file for more details
 
 
-"""Parse catalogue ``values.inputSpec[].type`` declarations without executing them.
+"""Parse catalogue ``inputSpec[].type`` and ``outputSpec[].type`` declarations safely.
 
 Type declarations come from the hub catalogue, which may be third-party or local, so they
 are parsed with :mod:`ast` against a small allowlist and never evaluated.
@@ -28,7 +28,7 @@ MAX_TYPE_DECLARATION_LENGTH = 200
 _MAX_ECHO_LENGTH = 60
 
 SUPPORTED_TYPES_HINT = (
-    "Supported inputSpec types: str, int, float, bool, List[T], Dict[str, T], "
+    "Supported inputSpec and outputSpec types: str, int, float, bool, List[T], Dict[str, T], "
     "Optional[T] and Union[T1, T2, ...]. "
     "See 'Item input types' in the ewccli README."
 )
@@ -191,31 +191,53 @@ def parse_catalog_type(type_expr: object) -> Any:
     return _resolve(tree.body)
 
 
-def _entry_name(entry: object, position: int) -> str:
-    """Return the input name of an inputSpec entry."""
+def _entry_name(entry: object, position: int, spec_key: str) -> str:
+    """Return the name of an inputSpec or outputSpec entry."""
     name = entry.get("name") if isinstance(entry, dict) else None
     if not isinstance(name, str) or not name:
-        raise CatalogTypeError(f"inputSpec entry #{position} has no valid 'name'")
+        raise CatalogTypeError(f"{spec_key} entry #{position} has no valid 'name'")
+    return name
+
+
+def _check_input_name(name: str) -> None:
+    """Raise if ``name`` cannot become a validated pydantic field."""
     if name.startswith("_"):
         # pydantic makes such fields private attributes, which are never validated.
         raise CatalogTypeError(
             f"input name '{shorten(name)}' must not start with '_', "
             "because such inputs cannot be validated"
         )
-    return name
 
 
-def _entry_type(entry: Dict[str, Any], name: str) -> Any:
-    """Return the parsed type of an inputSpec entry."""
+def _entry_type(entry: Dict[str, Any], name: str, kind: str) -> Any:
+    """Return the parsed type of an inputSpec or outputSpec entry."""
     if "type" not in entry:
-        raise CatalogTypeError(f"input '{shorten(name)}' has no 'type'")
+        raise CatalogTypeError(f"{kind} '{shorten(name)}' has no 'type'")
     try:
         return parse_catalog_type(entry["type"])
     except CatalogTypeError as error:
         declared = shorten(str(entry["type"]))
         raise CatalogTypeError(
-            f"input '{shorten(name)}' declares type '{declared}': {error}"
+            f"{kind} '{shorten(name)}' declares type '{declared}': {error}"
         ) from None
+
+
+def _parse_spec_types(
+    spec: object, spec_key: str, kind: str, check_name: Callable[[str], None]
+) -> Dict[str, Any]:
+    """Parse every type declared in a catalogue ``inputSpec`` or ``outputSpec`` list."""
+    if not spec:
+        return {}
+    if not isinstance(spec, list):
+        raise CatalogTypeError(f"{spec_key} must be a list")
+    types: Dict[str, Any] = {}
+    for position, entry in enumerate(spec, start=1):
+        name = _entry_name(entry, position, spec_key)
+        check_name(name)
+        if name in types:
+            raise CatalogTypeError(f"{kind} '{shorten(name)}' is declared twice")
+        types[name] = _entry_type(entry, name, kind)
+    return types
 
 
 def parse_input_spec_types(input_spec: object) -> Dict[str, Any]:
@@ -224,17 +246,22 @@ def parse_input_spec_types(input_spec: object) -> Dict[str, Any]:
     :return: mapping of input name to Python type.
     :raises CatalogTypeError: naming the first entry that is invalid.
     """
-    if not input_spec:
-        return {}
-    if not isinstance(input_spec, list):
-        raise CatalogTypeError("inputSpec must be a list")
-    input_types: Dict[str, Any] = {}
-    for position, entry in enumerate(input_spec, start=1):
-        name = _entry_name(entry, position)
-        if name in input_types:
-            raise CatalogTypeError(f"input '{shorten(name)}' is declared twice")
-        input_types[name] = _entry_type(entry, name)
-    return input_types
+    return _parse_spec_types(input_spec, "inputSpec", "input", _check_input_name)
+
+
+def _accept_any_name(name: str) -> None:
+    """Output names never become pydantic fields, so any non-empty name is fine."""
+
+
+def parse_output_spec_types(output_spec: object) -> Dict[str, Any]:
+    """Parse every type declared in a catalogue ``values.outputSpec`` list.
+
+    Outputs follow the same type rules as inputs.
+
+    :return: mapping of output name to Python type.
+    :raises CatalogTypeError: naming the first entry that is invalid.
+    """
+    return _parse_spec_types(output_spec, "outputSpec", "output", _accept_any_name)
 
 
 def _check_field(name: str, field: Any) -> None:

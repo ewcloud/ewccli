@@ -20,6 +20,7 @@ from ewccli.commands.hub.hub_catalog_types import (
     build_input_model,
     parse_catalog_type,
     parse_input_spec_types,
+    parse_output_spec_types,
 )
 
 
@@ -328,6 +329,49 @@ def test_echo_limit_boundary():
         parse_input_spec_types([{"name": "foo", "type": longer}])
     assert f"declares type '{exact}...':" in str(error.value)
     assert longer not in str(error.value)
+
+
+def test_output_spec_maps_names_to_types():
+    spec = [
+        {"name": "host", "type": "str"},
+        {"name": "ports", "type": "Optional[List[int]]"},
+    ]
+    assert parse_output_spec_types(spec) == {
+        "host": str,
+        "ports": Optional[list[int]],
+    }
+
+
+@pytest.mark.parametrize("spec", [None, []])
+def test_empty_output_spec(spec):
+    assert parse_output_spec_types(spec) == {}
+
+
+@pytest.mark.parametrize(
+    "spec,message",
+    [
+        ([{"name": "out"}], "output 'out' has no 'type'"),
+        ([{"type": "str"}], "outputSpec entry #1 has no valid 'name'"),
+        ({"name": "out", "type": "str"}, "outputSpec must be a list"),
+        (
+            [{"name": "out", "type": "int"}, {"name": "out", "type": "str"}],
+            "output 'out' is declared twice",
+        ),
+        ([{"name": "out", "type": "Any"}], "output 'out' declares type 'Any'"),
+        ([{"name": "out", "type": "list[str]"}], "output 'out' declares type"),
+        ([{"name": "out", "type": "str | None"}], "output 'out' declares type"),
+        ([{"name": "out", "type": "Set[int]"}], "output 'out' declares type"),
+    ],
+)
+def test_output_spec_follows_the_input_type_rules(spec, message):
+    with pytest.raises(CatalogTypeError, match=message):
+        parse_output_spec_types(spec)
+
+
+def test_output_names_are_not_restricted_like_input_names():
+    """Only input names become pydantic fields, so '_' and model_* are fine here."""
+    spec = [{"name": "_internal", "type": "str"}, {"name": "model_config", "type": "int"}]
+    assert parse_output_spec_types(spec) == {"_internal": str, "model_config": int}
 
 
 def test_echoed_underscore_name_is_truncated():

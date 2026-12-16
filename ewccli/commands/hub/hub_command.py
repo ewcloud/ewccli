@@ -28,6 +28,7 @@ from ewccli.commands.hub.hub_utils import classify_source
 from ewccli.commands.hub.hub_catalog_types import CatalogTypeError
 from ewccli.commands.hub.hub_catalog_types import SUPPORTED_TYPES_HINT
 from ewccli.commands.hub.hub_catalog_types import build_input_model
+from ewccli.commands.hub.hub_catalog_types import parse_output_spec_types
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
@@ -167,13 +168,16 @@ def check_missing_required_inputs(
     return missing_keys
 
 
-def check_item_input_spec(item: str, input_spec: object, path_to_catalog: Path) -> None:
-    """Fail early when an item declares input types the CLI cannot validate safely.
+def check_item_type_declarations(
+    item: str, item_values: Dict[str, Any], path_to_catalog: Path
+) -> None:
+    """Fail early when an item declares input or output types that are not supported.
 
     :raises ClickException: naming the item, the catalogue and the invalid entry.
     """
     try:
-        build_input_model(input_spec)
+        build_input_model(item_values.get(HubItemCLIKeys.INPUT_SPEC.value, []))
+        parse_output_spec_types(item_values.get(HubItemCLIKeys.OUTPUT_SPEC.value, []))
     except CatalogTypeError as error:
         raise ClickException(
             f"❌ Invalid catalogue entry for item '{item}' in {path_to_catalog}: {error}.\n"
@@ -526,7 +530,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     item_info_values = item_info.get(HubItemCLIKeys.VALUES.value, {})
     item_info_ewccli = item_info.get(HubItemCLIKeys.EWCCLI.value, {})
     item_info_input_spec = item_info_values.get(HubItemCLIKeys.INPUT_SPEC.value, [])
-    check_item_input_spec(item, item_info_input_spec, ctx.obj.get("path_to_catalog"))
+    check_item_type_declarations(item, item_info_values, ctx.obj.get("path_to_catalog"))
 
     # Categorize items inputs from the item info in the catalog (Required and Default)
     required_item_inputs, default_item_inputs = categorize_item_inputs(
