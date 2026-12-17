@@ -1,0 +1,81 @@
+# Package Name: ewccli
+# License: GPL-3.0-or-later
+# Copyright (c) 2026 EUMETSAT, ECMWF for European Weather Cloud
+# See the LICENSE file for more details
+
+# Local copy of the conda-forge recipe
+# (https://github.com/conda-forge/ewccli-feedstock/blob/main/recipe/recipe.yaml).
+# It builds from this checkout instead of the PyPI sdist, so the validation
+# workflow catches conda-forge build/test failures (e.g. `pip check`) before a
+# release reaches the feedstock.
+#
+# - Keep `requirements` in sync with pyproject.toml; CI enforces this with
+#   .github/scripts/check-conda-recipe-deps.py.
+# - Keep `build` and `tests` in sync with the feedstock recipe.
+#
+# Build locally (EWCCLI_VERSION only sets the conda package version):
+#   EWCCLI_VERSION=0.0.0 rattler-build build --recipe conda/recipe.yaml \
+#     --variant-config conda/variants.yaml -c conda-forge --output-dir conda-bld
+
+schema_version: 1
+
+context:
+  name: ewccli
+  version: ${{ env.get("EWCCLI_VERSION") }}
+
+package:
+  name: ${{ name|lower }}
+  version: ${{ version }}
+
+source:
+  path: ..
+
+build:
+  number: 0
+  noarch: python
+  script: ${{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+  python:
+    entry_points:
+      - ewc = ewccli.ewccli:cli
+
+requirements:
+  host:
+    - python ${{ python_min }}.*
+    - hatchling >=1.5
+    - pip
+  run:
+    - __unix
+    - python >=${{ python_min }},<3.15
+    - requests ==2.32.5
+    - click ==8.3.0
+    - rich ==14.1.0
+    - rich-click ==1.9.2
+    - prompt-toolkit ==3.0.52
+    - pyyaml ==6.0.3
+    - cryptography >=46.0.2,<52
+    - openstacksdk >=4.6.0,<5
+    - ansible ==10.5.0
+    - ansible-runner ==2.4.0
+    - python-kubernetes ==34.1.0
+    - pydantic ==2.12.5
+
+tests:
+  - python:
+      imports:
+        - ewccli
+      pip_check: true
+      python_version:
+        - ${{ python_min }}.*
+        - "*"
+  - requirements:
+      run:
+        - python ${{ python_min }}.*
+    script:
+      - ewc --help
+
+about:
+  summary: Python package to handle EWC resources.
+  license: GPL-3.0-or-later
+  license_file: LICENSE
+  homepage: https://pypi.org/project/ewccli/
+  repository: https://github.com/ewcloud/ewccli

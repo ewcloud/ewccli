@@ -1,0 +1,10 @@
+# Package Name: ewccli
+# License: GPL-3.0-or-later
+# Copyright (c) 2026 EUMETSAT, ECMWF for European Weather Cloud
+# See the LICENSE file for more details
+
+# On conda-forge, `python_min` comes from the global pinning. Locally it is set
+# to the lowest Python version supported by ewccli (requires-python in
+# pyproject.toml).
+python_min:
+  - "3.10"
