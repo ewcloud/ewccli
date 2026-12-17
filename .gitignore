@@ -14,3 +14,7 @@ coverage.xml
 report.xml
 **/.local
 CHANGELOG_UNRELEASED.md
+IMPROVEMENT.md
+docs/
+resources/
+test-items/
