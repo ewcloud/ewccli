@@ -270,7 +270,7 @@ useful in CI jobs and scripts.
 |------|----------------------|------------|--------------|
 | `--server-name` | `EWC_CLI_SERVER_NAME` | `hub deploy` | Name of the target VM (defaults to the item name). |
 | `--profile` | `EWC_CLI_LOGIN_PROFILE` | `hub deploy`, `infra` | Selects a saved profile from `~/.ewccli/profiles`. For `infra`, put it before the subcommand: `ewc infra --profile NAME create ...`. |
-| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. |
+| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. Inputs the item declares as `str` are taken literally (e.g. `8080` or `no` stay strings). |
 | `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
 | `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
 | `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
