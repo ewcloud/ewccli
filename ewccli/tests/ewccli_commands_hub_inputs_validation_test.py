@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
 from ewccli.commands.hub.hub_command import validate_item_input_types
 from ewccli.commands.hub.hub_command import check_missing_required_inputs
+from ewccli.commands.hub.hub_command import _decode_item_inputs
 
 
 # ---------------------
@@ -320,35 +321,45 @@ def _invoke_with_env(item_inputs_command, env_value):
 def test_envvar_space_separated_pairs(item_inputs_command):
     """The historical whitespace format must keep working."""
     parsed = _invoke_with_env(item_inputs_command, "a=1 b=2")
-    assert parsed == {"a": 1, "b": 2}
+    assert parsed == {"a": "1", "b": "2"}
+    assert _decode_item_inputs(parsed, []) == {"a": 1, "b": 2}
 
 
 def test_envvar_comma_separated_pairs(item_inputs_command):
     parsed = _invoke_with_env(item_inputs_command, "a=1,b=2")
-    assert parsed == {"a": 1, "b": 2}
+    assert parsed == {"a": "1", "b": "2"}
+    assert _decode_item_inputs(parsed, []) == {"a": 1, "b": 2}
 
 
 def test_envvar_list_value_with_spaces(item_inputs_command):
     """Spaces inside a YAML list must not split the chunk."""
     parsed = _invoke_with_env(item_inputs_command, "names=['a', 'b']")
-    assert parsed == {"names": ["a", "b"]}
+    assert parsed == {"names": "['a', 'b']"}
+    assert _decode_item_inputs(parsed, []) == {"names": ["a", "b"]}
 
 
 def test_envvar_mixed_separators_with_list(item_inputs_command):
     parsed = _invoke_with_env(
         item_inputs_command, "retries=3, names=['a', 'b'] other=9"
     )
-    assert parsed == {"retries": 3, "names": ["a", "b"], "other": 9}
+    assert parsed == {"retries": "3", "names": "['a', 'b']", "other": "9"}
+    assert _decode_item_inputs(parsed, []) == {
+        "retries": 3,
+        "names": ["a", "b"],
+        "other": 9,
+    }
 
 
 def test_envvar_dict_value_keeps_inner_commas(item_inputs_command):
     parsed = _invoke_with_env(item_inputs_command, "cfg={x: 1, y: 2} n=5")
-    assert parsed == {"cfg": {"x": 1, "y": 2}, "n": 5}
+    assert parsed == {"cfg": "{x: 1, y: 2}", "n": "5"}
+    assert _decode_item_inputs(parsed, []) == {"cfg": {"x": 1, "y": 2}, "n": 5}
 
 
 def test_envvar_quoted_string_with_space(item_inputs_command):
     parsed = _invoke_with_env(item_inputs_command, "msg='hello world' n=5")
-    assert parsed == {"msg": "hello world", "n": 5}
+    assert parsed == {"msg": "'hello world'", "n": "5"}
+    assert _decode_item_inputs(parsed, []) == {"msg": "hello world", "n": 5}
 
 
 def test_envvar_empty_value_yields_empty_dict(item_inputs_command):
@@ -363,7 +374,9 @@ def test_flags_still_work(item_inputs_command):
         ["--item-inputs", "a=1", "--item-inputs", "names=['x', 'y']"],
     )
     assert result.exit_code == 0, result.output
-    assert eval(result.output.strip()) == {"a": 1, "names": ["x", "y"]}  # noqa: S307
+    parsed = eval(result.output.strip())  # noqa: S307
+    assert parsed == {"a": "1", "names": "['x', 'y']"}
+    assert _decode_item_inputs(parsed, []) == {"a": 1, "names": ["x", "y"]}
 
 
 # ------------------------------------------------------------
@@ -398,3 +411,104 @@ def test_categorize_item_inputs_does_not_mutate_deploy_params():
     # The deploy subcommand's params must be untouched as well.
     deploy = next(p for p in ewc_hub_command.commands["deploy"].params)
     assert deploy.name == "extra_volume"
+
+
+# ------------------------------------------------------------
+# Issue #259: inputs declared as str are read literally
+# ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "declared_type,raw_value,expected",
+    [
+        ("str", "8080", "8080"),
+        ("str", "no", "no"),
+        ("str", "yes", "yes"),
+        ("str", "null", "null"),
+        ("str", "010", "010"),
+        ("str", "#tag", "#tag"),
+        ("str", "2024-01-01", "2024-01-01"),
+        ("str", "a: b", "a: b"),
+        ("str", "[a", "[a"),  # invalid YAML
+        ("str", '"8080"', "8080"),  # explicit quotes are still removed
+        ("str", "abc", "abc"),
+        ("str", "https://example.com/x.sh", "https://example.com/x.sh"),
+        (" str ", "8080", "8080"),  # declared type text is stripped
+        ("bool", "false", False),
+        ("bool", "no", False),
+        ("Optional[List[str]]", "[a, b]", ["a", "b"]),
+    ],
+)
+def test_decode_item_inputs_by_declared_type(declared_type, raw_value, expected):
+    spec = [{"name": "value", "type": declared_type}]
+    decoded = _decode_item_inputs({"value": raw_value}, spec)
+    assert decoded == {"value": expected}
+    assert type(decoded["value"]) is type(expected)
+
+
+def test_decode_item_inputs_undeclared_key_uses_yaml():
+    spec = [{"name": "declared", "type": "str"}]
+    assert _decode_item_inputs({"other": "3"}, spec) == {"other": 3}
+
+
+def test_decode_item_inputs_without_spec_uses_yaml():
+    assert _decode_item_inputs({"a": "8080", "b": "no"}, []) == {"a": 8080, "b": False}
+
+
+# inputSpec of the two items in the live catalogue (version 1.14.0) named in #259
+NGINX_PROXY_MANAGER_SPEC = [
+    {"name": "npm_admin_ui_port", "type": "str", "default": "8080"},
+    {"name": "os_security_group_name", "type": "str", "default": "nginx-proxy-manager"},
+]
+
+DATA_TAILOR_SPEC = [
+    {"name": "data_tailor_env_wipe", "type": "str", "default": "no"},
+    {"name": "data_tailor_env_name", "type": "str", "default": "epct-desktop"},
+    {
+        "name": "conda_installer",
+        "type": "str",
+        "default": "https://github.com/conda-forge/miniforge/releases/latest/download/"
+        "Miniforge3-Linux-x86_64.sh",
+    },
+    {"name": "conda_update_base", "type": "bool", "default": False},
+    {"name": "conda_prefix", "type": "str", "default": "/opt/conda"},
+    {"name": "conda_user", "type": "str", "default": "root"},
+]
+
+
+def test_issue_259_nginx_proxy_manager_overrides_validate():
+    # npm_admin_ui_port="8080": the shell removes the quotes before ewccli sees them
+    raw = {"npm_admin_ui_port": "8080", "os_security_group_name": "nginx-proxy-manager"}
+    decoded = _decode_item_inputs(raw, NGINX_PROXY_MANAGER_SPEC)
+
+    assert decoded == {
+        "npm_admin_ui_port": "8080",
+        "os_security_group_name": "nginx-proxy-manager",
+    }
+    assert validate_item_input_types(decoded, NGINX_PROXY_MANAGER_SPEC) == ""
+
+
+def test_issue_259_data_tailor_overrides_validate():
+    installer = (
+        "https://github.com/conda-forge/miniforge/releases/latest/download/"
+        "Miniforge3-Linux-x86_64.sh"
+    )
+    raw = {
+        "data_tailor_env_wipe": "no",
+        "data_tailor_env_name": "epct-desktop",
+        "conda_installer": installer,
+        "conda_update_base": "false",
+        "conda_prefix": "/opt/conda",
+        "conda_user": "root",
+    }
+    decoded = _decode_item_inputs(raw, DATA_TAILOR_SPEC)
+
+    assert decoded == {
+        "data_tailor_env_wipe": "no",
+        "data_tailor_env_name": "epct-desktop",
+        "conda_installer": installer,
+        "conda_update_base": False,
+        "conda_prefix": "/opt/conda",
+        "conda_user": "root",
+    }
+    assert validate_item_input_types(decoded, DATA_TAILOR_SPEC) == ""
