@@ -8,6 +8,7 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import re
 import shutil
 import socket
 import sys
@@ -15,6 +16,7 @@ import json
 import time
 from pathlib import Path
 from typing import Tuple, Optional, Dict
+from urllib.parse import ParseResult, urlparse
 
 import requests
 from openstack import connection
@@ -28,6 +30,83 @@ from ewccli.logger import get_logger
 _LOGGER = get_logger(__name__)
 
 ansible_backend = AnsibleBackend()
+
+# Catalogue-controlled values are validated before they reach a git command.
+# The source allowlist deliberately excludes shell metacharacters (quotes,
+# '$', ';', '|', backticks, whitespace, ...). Values are then passed as argv,
+# so even an unexpected value can never be interpreted as a shell fragment.
+_SAFE_SOURCE_CHARS = re.compile(r"^[A-Za-z0-9._~/:+@%?=,-]+$")
+_SCP_LIKE_SOURCE = re.compile(
+    r"^[A-Za-z0-9._~%-]+@[A-Za-z0-9._~%-]+:[A-Za-z0-9._~/-]+$"
+)
+_ALLOWED_GIT_SCHEMES = frozenset({"http", "https", "ssh", "git", "file"})
+_GIT_REF_CHARS = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def _validate_file_source(url: "ParseResult", source: str) -> None:
+    """Check a local ``file://`` source.
+
+    Local filesystem sources keep full path fidelity: argv execution (never a
+    shell) already makes any path character inert, so only a missing path and
+    a NUL byte (impossible to pass as an argument) are rejected.
+    """
+    if not url.path or "\x00" in source:
+        raise ValueError("git file URL must include a path")
+
+
+def _validate_url_scheme(url: "ParseResult") -> None:
+    """Check the scheme and host of a remote git URL."""
+    if url.scheme not in _ALLOWED_GIT_SCHEMES:
+        raise ValueError("unsupported git URL scheme")
+    if not url.netloc:
+        raise ValueError("git URL must include a host")
+
+
+def _validate_remote_source(source: str, url: "ParseResult") -> None:
+    """Check a non-``file`` git remote: allowlisted scheme or scp-like form."""
+    if not _SAFE_SOURCE_CHARS.fullmatch(source):
+        raise ValueError("git source contains unsupported characters")
+    if url.scheme:
+        _validate_url_scheme(url)
+    elif not _SCP_LIKE_SOURCE.fullmatch(source):
+        raise ValueError("git source must be a URL or a user@host:path remote")
+
+
+def validate_git_source(source: str) -> str:
+    """Validate a git remote from the catalogue and return it unchanged.
+
+    Raises:
+        ValueError: if the value is not a supported git URL shape.
+    """
+    if not source or not isinstance(source, str):
+        raise ValueError("git source must be a non-empty string")
+    if source.startswith("-"):
+        raise ValueError("git source must not start with '-'")
+    parsed = urlparse(source)
+    if parsed.scheme == "file":
+        _validate_file_source(parsed, source)
+    else:
+        _validate_remote_source(source, parsed)
+    return source
+
+
+def validate_git_ref(ref: str) -> str:
+    """Validate a git ref (tag, branch or commit) from the catalogue.
+
+    Raises:
+        ValueError: if the value could be mistaken for a git option or is not
+            a plain ref name.
+    """
+    if not ref or not isinstance(ref, str):
+        raise ValueError("git ref must be a non-empty string")
+    if ref.startswith("-"):
+        raise ValueError("git ref must not start with '-'")
+    if not _GIT_REF_CHARS.fullmatch(ref):
+        raise ValueError("git ref contains unsupported characters")
+    if ref.startswith("/") or ref.endswith("/") or ".." in ref:
+        raise ValueError("git ref must be a tag, branch or commit name")
+    return ref
+
 
 HUB_ENV_VARIABLES_MAP: Dict[str, Dict[str, str]] = {
     "os_network_name": {Federee.ECMWF.value: "", Federee.EUMETSAT.value: "private"},
@@ -239,6 +318,23 @@ def _is_safe_git_ref(ref: Optional[str]) -> bool:
     return not ref.startswith("-") and "\x00" not in ref
 
 
+def _reject_unsafe_catalogue_values(source: str, ref: Optional[str]) -> str:
+    """Validate catalogue-controlled values before any command is built.
+
+    Error messages are static (except the validator's own reason) so untrusted
+    values are never echoed back.
+
+    :returns: An empty string when the values are safe, otherwise the error.
+    """
+    try:
+        validate_git_source(source)
+        if ref is not None:
+            validate_git_ref(ref)
+    except ValueError as exc:
+        return f"Invalid catalogue source or version: {exc}"
+    return ""
+
+
 def git_clone_item(
     source: str,
     repo_name: str,
@@ -266,8 +362,10 @@ def git_clone_item(
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
-    if not _is_safe_git_ref(ref):
-        return 1, "Invalid Git ref: expected a tag, branch or commit."
+    # Reject unsafe catalogue values before any command or network request.
+    validation_error = _reject_unsafe_catalogue_values(source, ref)
+    if validation_error:
+        return 1, validation_error
 
     _LOGGER.info("Git clone item...")
     ########################################################################
