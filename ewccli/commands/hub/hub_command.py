@@ -302,8 +302,12 @@ class KeyValueType(click.ParamType):  # type: ignore[misc]
         value: str,
         param: click.Parameter | None,
         ctx: click.Context | None,
-    ) -> Tuple[str, Any]:
-        """Convert key=value inputs to Python literals."""
+    ) -> Tuple[str, str]:
+        """Split key=value inputs, keeping the value as the raw string.
+
+        Values are decoded later by ``_decode_item_inputs``, once the item's
+        declared input types are known.
+        """
         if "=" not in value:
             self.fail(f"'{value}' is not in key=value format", param, ctx)
 
@@ -311,16 +315,33 @@ class KeyValueType(click.ParamType):  # type: ignore[misc]
         key = key.strip()
         raw_value = raw_value.strip()
         _LOGGER.debug(f"Input name: {key}")
-        _LOGGER.debug("Raw value datatype (taken from CLI)")
-        _LOGGER.debug(type(raw_value))
+        return key, raw_value
 
+
+def _decode_item_inputs(
+    raw_inputs: Dict[str, str], item_info_input_spec: List[Dict[str, str]]
+) -> Dict[str, Any]:
+    """Decode raw item input strings, reading inputs declared as ``str`` literally.
+
+    Values are parsed with YAML syntax, except that an input declared as ``str``
+    keeps the raw string when YAML would read it as another type
+    (e.g. ``8080`` or ``no``).
+    """
+    str_inputs = {
+        entry.get("name")
+        for entry in item_info_input_spec or []
+        if str(entry.get("type", "")).strip() == "str"
+    }
+    decoded: Dict[str, Any] = {}
+    for key, raw_value in raw_inputs.items():
         try:
             parsed_value: Any = yaml.safe_load(raw_value)
         except Exception:
             parsed_value = raw_value  # fallback to string
-        _LOGGER.debug("Parsed value datatype (using yaml.safe_load in Python)")
-        _LOGGER.debug(type(parsed_value))
-        return key, parsed_value
+        if key in str_inputs and not isinstance(parsed_value, str):
+            parsed_value = raw_value
+        decoded[key] = parsed_value
+    return decoded
 
 
 _ITEM_INPUT_MESSAGE = (
@@ -512,6 +533,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     # If no item inputs provided by the user, make default as empty dictionary
     if item_inputs is None:
         item_inputs = {}
+    item_inputs.update(_decode_item_inputs(item_inputs, item_info_input_spec))
 
     ###################################
     # Check missing required parameters

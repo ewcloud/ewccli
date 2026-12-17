@@ -528,3 +528,73 @@ def test_hub_deploy_explicit_flag_beats_env_var(
 
     assert result.exit_code == 0, result.output
     assert server_inputs.external_ip is expected
+
+
+def test_hub_deploy_reads_str_item_inputs_literally(runner, tmp_path, monkeypatch):
+    """Regression for #259: ``str`` inputs such as ``8080`` or ``no`` must reach
+    Ansible as strings instead of failing type validation as int/bool."""
+    monkeypatch.delenv("EWC_CLI_ITEM_INPUTS", raising=False)
+
+    source_dir = tmp_path / "item-source"
+    source_dir.mkdir()
+    (source_dir / "playbook.yml").write_text("---\n")
+
+    item = {
+        "version": "1.0.0",
+        "description": "Test item with str inputs",
+        "sources": [str(source_dir)],
+        "annotations": {
+            "others": "EWCCLI-compatible",
+            "technology": "Ansible Playbook",
+        },
+        "values": {
+            "inputSpec": [
+                {"name": "port", "type": "str"},
+                {"name": "wipe", "type": "str"},
+            ],
+            "osImageName": "Ubuntu-22.04",
+            "pathToMainFile": "playbook.yml",
+        },
+        "ewccli": {},
+    }
+
+    with (
+        patch("ewccli.commands.hub.hub_command.load_hub_items") as mock_load,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as mock_backend,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as mock_create,
+        patch(
+            "ewccli.commands.hub.hub_command.run_ansible_playbook_item"
+        ) as mock_ansible,
+    ):
+        mock_load.return_value = {"test-item": item}
+        mock_backend.return_value.connect.return_value = MagicMock()
+        mock_create.return_value = (
+            0,
+            "OK",
+            {
+                "internal_ip_machine": "10.0.0.5",
+                "external_ip_machine": None,
+                "normalized_image_name": "Ubuntu-22.04",
+            },
+        )
+        mock_ansible.return_value = (0, "OK")
+
+        result = runner.invoke(
+            cli,
+            [
+                "hub",
+                "deploy",
+                "test-item",
+                "--item-inputs",
+                "port=8080",
+                "--item-inputs",
+                "wipe=no",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "Invalid input types" not in result.output
+    assert mock_ansible.call_args.kwargs["item_inputs"] == {
+        "port": "8080",
+        "wipe": "no",
+    }

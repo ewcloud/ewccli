@@ -9,6 +9,10 @@ on:
       - '**.sh'
       - 'conda/**'
 
+   branches-ignore:
+     - main
+
+
 jobs:
 
   lint:
