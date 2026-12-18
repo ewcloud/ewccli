@@ -27,7 +27,9 @@ from click import ClickException
 from openstack import connection
 
 from ewccli.configuration import config as ewc_hub_config
+from ewccli.backends.openstack.backend_ostack import UNMANAGED_SERVER_DELETE_MESSAGE
 from ewccli.backends.openstack.backend_ostack import OpenstackBackend
+from ewccli.backends.openstack.backend_ostack import is_ewccli_managed
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import openstack_error_hint
 from ewccli.commands.commons import CommonBackendContext
@@ -548,20 +550,25 @@ def _delete_server_on_openstack(
     openstack_api: connection.Connection,
     server_name: str,
     opts: ServerDeleteOptions,
+    server_info: Dict[str, Any],
 ) -> None:
     """Delete the server and log the backend result."""
     try:
-        _, delete_message = openstack_backend.delete_server(
+        delete_result, delete_message = openstack_backend.delete_server(
             conn=openstack_api,
             server_name=server_name,
             force=opts.force,
             dry_run=opts.dry_run,
+            server_info=server_info,
         )
     except Exception as e:
         raise ClickException(
             f"Could not delete server {server_name} from Openstack due to: {e}"
             f"{openstack_error_hint(e)}"
         )
+
+    if not delete_result.success:
+        raise ClickException(delete_message)
 
     _LOGGER.info(delete_message)
 
@@ -626,6 +633,9 @@ def delete_cmd(
         )
         return
 
+    if not is_ewccli_managed(server_info) and not opts.force:
+        raise ClickException(UNMANAGED_SERVER_DELETE_MESSAGE)
+
     # Step 3: Run pre-delete steps
     _run_pre_delete_steps(
         openstack_backend=ctx.openstack_backend,
@@ -642,6 +652,7 @@ def delete_cmd(
         openstack_api=openstack_api,
         server_name=server_name,
         opts=opts,
+        server_info=server_info,
     )
 
 

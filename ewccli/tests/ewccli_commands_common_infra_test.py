@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ewccli.backends.openstack.backend_ostack import OpenstackBackend
 from ewccli.tests.ewccli_base_test import SecurityGroup
 from ewccli.tests.ewccli_base_test import ServerInfo
 from ewccli.enums import Federee
@@ -841,6 +842,32 @@ def test_identify_server_reconfiguration_wrong_origin(conn):
     assert outputs == {}
 
 
+def test_identify_server_reconfiguration_missing_metadata(conn):
+    server_inputs = {
+        "server_name": "vm1",
+        "root_volume": 30,
+        "keypair_name": "mykey",
+        "flavour_name": "m1.small",
+        "networks": ("private",),
+        "security_groups": ("ssh",),
+    }
+    pre_deploy_server_outputs = {
+        "resolved_image_name": "Ubuntu-22.04",
+        "resolved_flavour_name": "m1.small",
+    }
+    fake_server = MagicMock()
+    fake_server.metadata = None
+    conn.get_server.return_value = fake_server
+
+    code, msg, outputs = identify_server_reconfiguration(
+        conn, server_inputs, pre_deploy_server_outputs
+    )
+
+    assert code == 1
+    assert "not been deployed with the EWC CLI" in msg
+    assert outputs == {}
+
+
 def test_deploy_server_success(conn):
     backend = MagicMock()
 
@@ -902,6 +929,80 @@ def test_deploy_server_failure(conn):
 
     assert code == 1
     assert "failed" in msg
+
+
+def _redeploy_inputs():
+    server_inputs = {
+        "server_name": "vm1",
+        "root_volume": 30,
+        "keypair_name": "mykey",
+        "networks": ("private",),
+        "security_groups": ("ssh",),
+        "resolved_image_name": "Ubuntu-22.04",
+        "resolved_flavour_name": "m1.small",
+        "extra_volume": None,
+    }
+    pre_deploy_server_outputs = {
+        "resolved_image_name": "Ubuntu-22.04",
+        "resolved_flavour_name": "m1.small",
+    }
+    return server_inputs, pre_deploy_server_outputs
+
+
+def _force_redeploy(conn, monkeypatch, server):
+    backend = OpenstackBackend.__new__(OpenstackBackend)
+    conn.get_server.return_value = server
+    monkeypatch.setattr(
+        "ewccli.backends.openstack.backend_ostack.time.sleep", lambda _: None
+    )
+    monkeypatch.setattr("ewccli.commands.commons_infra.time.sleep", lambda _: None)
+    backend.create_server = MagicMock(
+        return_value=((True,), "server created", {"image": {"id": "img123"}})
+    )
+    server_inputs, pre_deploy_server_outputs = _redeploy_inputs()
+    code, message, outputs = deploy_server(
+        backend,
+        conn,
+        "EUMETSAT",
+        server_inputs,
+        pre_deploy_server_outputs,
+        force=True,
+    )
+    return backend, code, message, outputs
+
+
+def test_deploy_server_force_replaces_ewccli_server(conn, monkeypatch):
+    server = SimpleNamespace(id="srv-1", metadata={"deployed": "ewccli"})
+
+    backend, code, message, outputs = _force_redeploy(conn, monkeypatch, server)
+
+    assert code == 0
+    assert "successfully" in message
+    assert "server_info" in outputs
+    conn.compute.delete_server.assert_called_once_with(server)
+    backend.create_server.assert_called_once()
+
+
+def test_deploy_server_force_refuses_unmanaged_server(conn, monkeypatch):
+    server = SimpleNamespace(id="srv-1", metadata={"deployed": "other"})
+
+    backend, code, message, _outputs = _force_redeploy(conn, monkeypatch, server)
+
+    assert code == 1
+    assert "not created with ewccli" in message
+    assert "--force" in message
+    conn.compute.delete_server.assert_not_called()
+    backend.create_server.assert_not_called()
+
+
+def test_deploy_server_force_creates_when_server_is_missing(conn, monkeypatch):
+    backend, code, message, outputs = _force_redeploy(conn, monkeypatch, None)
+
+    assert code == 0
+    assert "successfully" in message
+    assert "server_info" in outputs
+    conn.compute.delete_server.assert_not_called()
+    backend.create_server.assert_called_once()
 
 
 def test_post_deploy_server_setup_success(conn):
