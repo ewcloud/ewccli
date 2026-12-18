@@ -16,6 +16,7 @@ from ewccli.commands.hub.hub_utils import ensure_inside
 from ewccli.commands.hub.hub_utils import github_repo_name
 from ewccli.commands.hub.hub_utils import is_github_https_url
 from ewccli.commands.hub.hub_utils import is_valid_path_component
+from ewccli.commands.hub.hub_utils import replace_directory
 from ewccli.commands.hub.hub_utils import resolve_ansible_item_files
 from ewccli.commands.hub.hub_utils import resolve_item_cache_paths
 from ewccli.commands.hub.hub_utils import resolve_item_file
@@ -39,6 +40,83 @@ SOURCE = "https://github.com/org/repo"
 )
 def test_is_valid_path_component(name, expected):
     assert is_valid_path_component(name) is expected
+
+
+def _dir_with(path: Path, content: str) -> Path:
+    path.mkdir(parents=True)
+    (path / "f.txt").write_text(content)
+    return path
+
+
+def _entries(parent: Path) -> list:
+    return sorted(p.name for p in parent.iterdir())
+
+
+def test_replace_directory_swaps_and_cleans_up(tmp_path):
+    target = _dir_with(tmp_path / "repo", "old")
+    new_dir = _dir_with(tmp_path / ".repo.tmp-1", "new")
+    replace_directory(new_dir, target)
+    assert (target / "f.txt").read_text() == "new"
+    assert _entries(tmp_path) == ["repo"]
+
+
+def test_replace_directory_missing_target(tmp_path):
+    new_dir = _dir_with(tmp_path / ".repo.tmp-1", "new")
+    replace_directory(new_dir, tmp_path / "repo")
+    assert (tmp_path / "repo" / "f.txt").read_text() == "new"
+    assert _entries(tmp_path) == ["repo"]
+
+
+def test_replace_directory_restores_target_when_move_in_fails(tmp_path, monkeypatch):
+    import ewccli.commands.hub.hub_utils as hub_utils
+
+    target = _dir_with(tmp_path / "repo", "old")
+    new_dir = _dir_with(tmp_path / ".repo.tmp-1", "new")
+    real_replace = hub_utils.os.replace
+
+    def fail_on_new_dir(src, dst):
+        if Path(src) == new_dir:
+            raise OSError("rename failed")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(hub_utils.os, "replace", fail_on_new_dir)
+    with pytest.raises(OSError, match="rename failed"):
+        replace_directory(new_dir, target)
+    assert (target / "f.txt").read_text() == "old"
+    assert _entries(tmp_path) == [".repo.tmp-1", "repo"]
+
+
+def test_replace_directory_keeps_backup_when_restore_fails(tmp_path, monkeypatch):
+    """If even the restore fails, the old copy is kept, never deleted."""
+    import ewccli.commands.hub.hub_utils as hub_utils
+
+    target = _dir_with(tmp_path / "repo", "old")
+    new_dir = _dir_with(tmp_path / ".repo.tmp-1", "new")
+    real_replace = hub_utils.os.replace
+
+    def only_first_move_works(src, dst):
+        if Path(src) != target:
+            raise OSError("rename failed")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(hub_utils.os, "replace", only_first_move_works)
+    with pytest.raises(OSError):
+        replace_directory(new_dir, target)
+    backups = list(tmp_path.glob(".repo.old-*/repo/f.txt"))
+    assert [b.read_text() for b in backups] == ["old"]
+
+
+def test_replace_directory_rejects_non_sibling_and_symlink(tmp_path):
+    new_dir = _dir_with(tmp_path / "elsewhere" / ".repo.tmp-1", "new")
+    with pytest.raises(ValueError):
+        replace_directory(new_dir, tmp_path / "repo")
+
+    victim = _dir_with(tmp_path / "victim", "keep")
+    (tmp_path / "repo").symlink_to(victim, target_is_directory=True)
+    sibling = _dir_with(tmp_path / ".repo.tmp-2", "new")
+    with pytest.raises(ValueError):
+        replace_directory(sibling, tmp_path / "repo")
+    assert (victim / "f.txt").read_text() == "keep"
 
 
 def test_ensure_inside_rejects_root_and_outside(tmp_path):

@@ -387,6 +387,135 @@ def test_inaccessible_source_creates_no_directories(tmp_path, monkeypatch):
     assert not out.exists()
 
 
+def _clone_with_marker(local_repo: Path, out: Path) -> Path:
+    """Clone the item at 1.0.0 and add an untracked marker to the clone."""
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}", repo_path=out / "itemrepo", ref="1.0.0"
+    )
+    assert rc == 0, msg
+    marker = out / "itemrepo" / "marker"
+    marker.write_text("keep me")
+    return marker
+
+
+def _leftovers(out: Path) -> list:
+    """Temporary clone or backup directories left in the cache directory."""
+    return sorted(p.name for p in out.iterdir() if p.name.startswith("."))
+
+
+def test_force_failed_clone_keeps_existing_clone(local_repo, tmp_path):
+    """--force: a clone that fails after the access check keeps the old copy."""
+    out = tmp_path / "out"
+    marker = _clone_with_marker(local_repo, out)
+
+    rc, _ = git_clone_item(
+        source=f"file://{tmp_path / 'missing-repo'}",
+        repo_path=out / "itemrepo",
+        force=True,
+        ref="1.0.0",
+    )
+
+    assert rc != 0
+    assert marker.read_text() == "keep me"
+    assert _content(out) == "v1"
+    assert _leftovers(out) == []
+
+
+def test_force_failed_checkout_keeps_existing_clone(local_repo, tmp_path):
+    """--force: a ref that cannot be checked out keeps the old copy."""
+    out = tmp_path / "out"
+    marker = _clone_with_marker(local_repo, out)
+
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}",
+        repo_path=out / "itemrepo",
+        force=True,
+        ref="9.9.9",
+    )
+
+    assert rc != 0
+    assert "9.9.9" in msg
+    assert marker.read_text() == "keep me"
+    assert _content(out) == "v1"
+    assert _leftovers(out) == []
+
+
+def test_force_success_replaces_clone(local_repo, tmp_path):
+    """--force: a successful re-clone replaces the old copy and cleans up."""
+    out = tmp_path / "out"
+    marker = _clone_with_marker(local_repo, out)
+
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}", repo_path=out / "itemrepo", force=True
+    )
+
+    assert rc == 0, msg
+    assert not marker.exists()
+    assert _content(out) == "v2-later-commit"
+    assert _leftovers(out) == []
+
+
+def test_force_clones_into_sibling_temp_dir(local_repo, tmp_path, monkeypatch):
+    """--force: the new clone is made next to the old one, not over it."""
+    out = tmp_path / "out"
+    _clone_with_marker(local_repo, out)
+    clone_paths = []
+    real_clone = hub_backends._clone_repository
+
+    def spy(**kwargs):
+        clone_paths.append(kwargs["repo_path"])
+        assert (out / "itemrepo" / "marker").exists(), "old copy deleted before clone"
+        return real_clone(**kwargs)
+
+    monkeypatch.setattr(hub_backends, "_clone_repository", spy)
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}", repo_path=out / "itemrepo", force=True
+    )
+
+    assert rc == 0, msg
+    assert len(clone_paths) == 1
+    assert clone_paths[0].parent == out
+    assert clone_paths[0].name.startswith(".itemrepo.tmp-")
+    assert _leftovers(out) == []
+
+
+def test_force_failed_swap_keeps_existing_clone(local_repo, tmp_path, monkeypatch):
+    """--force: if the new clone cannot be moved in, the old copy is kept."""
+    out = tmp_path / "out"
+    marker = _clone_with_marker(local_repo, out)
+
+    def failing_replace(new_dir, target):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(hub_backends, "replace_directory", failing_replace)
+    rc, msg = git_clone_item(
+        source=f"file://{local_repo}", repo_path=out / "itemrepo", force=True
+    )
+
+    assert rc != 0
+    assert "rename failed" in msg
+    assert marker.read_text() == "keep me"
+    assert _leftovers(out) == []
+
+
+def test_force_dry_run_creates_no_temp_dir(local_repo, tmp_path):
+    """--force --dry-run neither clones nor creates a temporary directory."""
+    out = tmp_path / "out"
+    marker = _clone_with_marker(local_repo, out)
+
+    rc, _ = git_clone_item(
+        source=f"file://{local_repo}",
+        repo_path=out / "itemrepo",
+        force=True,
+        dry_run=True,
+        ref="1.0.0",
+    )
+
+    assert rc == 0
+    assert marker.read_text() == "keep me"
+    assert _leftovers(out) == []
+
+
 @pytest.mark.parametrize("item", ["../../escape", "a/b", ".."])
 @pytest.mark.parametrize("outcome", ["success", "failure", "error"])
 def test_inventory_and_runner_files_stay_out_of_item(tmp_path, monkeypatch, item, outcome):

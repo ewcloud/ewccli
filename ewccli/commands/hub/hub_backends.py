@@ -12,6 +12,7 @@ import os
 import shutil
 import socket
 import json
+import tempfile
 import time
 from pathlib import Path
 from typing import Tuple, Optional, Dict
@@ -23,6 +24,7 @@ from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import run_command_from_host
 from ewccli.enums import Federee
 from ewccli.commands.hub.hub_utils import github_repo_path_parts
+from ewccli.commands.hub.hub_utils import replace_directory
 from ewccli.commands.hub.hub_utils import validated_repo_path
 from ewccli.backends.ansible.backend_ansible import AnsibleBackend
 from ewccli.backends.ansible.backend_ansible import ansible_private_data_dir
@@ -276,44 +278,31 @@ def _source_access_error(source: str) -> str:
     return f"The repository {source} is not accessible or does not exist."
 
 
-def _clone_and_checkout(
-    source: str, repo_path: Path, force: bool, ref: Optional[str]
+def _clone_into(
+    source: str, clone_path: Path, repo_name: str, force: bool, ref: Optional[str]
 ) -> Tuple[int, str]:
-    """Clone the item into its validated cache directory and checkout the ref.
+    """Clone the item into a directory and checkout the ref.
 
     :param source: Git repository URL to clone.
-    :param repo_path: Validated repository working copy.
-    :param force: When True, delete an existing clone before cloning again.
+    :param clone_path: Directory to clone into, inside the item cache directory.
+    :param repo_name: Repository directory name, used in messages.
+    :param force: When False, an existing clone is reused instead of cloned.
     :param ref: Git ref (tag, branch or commit) to checkout after cloning.
     :returns: Tuple of (return code, message).
     """
-    # Directory path for outputs
-    dir_path = repo_path.parent
-    command_path = str(dir_path)
-    repo_name = repo_path.name
-
-    _LOGGER.info("Git clone item...")
-    ########################################################################
-    # Git clone item to the correct path
-    ########################################################################
-    dir_path.mkdir(parents=True, exist_ok=True)
-
-    if force and repo_path.exists():
-        # Delete the folder and all its contents
-        shutil.rmtree(repo_path)
-
+    command_path = str(clone_path.parent)
     return_code, message = _clone_repository(
         source=source,
         repo_name=repo_name,
         command_path=command_path,
-        repo_path=repo_path,
+        repo_path=clone_path,
         force=force,
         dry_run=False,
     )
 
     if return_code == 0 and ref:
         return_code, message = _checkout_ref(
-            repo_path=repo_path,
+            repo_path=clone_path,
             repo_name=repo_name,
             ref=ref,
             command_path=command_path,
@@ -321,6 +310,73 @@ def _clone_and_checkout(
         )
 
     return return_code, message
+
+
+def _replace_clone(source: str, repo_path: Path, ref: Optional[str]) -> Tuple[int, str]:
+    """Re-clone an existing working copy without losing it on failure.
+
+    The new clone is made in a temporary sibling directory and only swapped
+    in once clone and checkout both succeeded. On any failure the temporary
+    directory is removed and the previous working copy is left untouched.
+
+    :param source: Git repository URL to clone.
+    :param repo_path: Validated, existing repository working copy.
+    :param ref: Git ref (tag, branch or commit) to checkout after cloning.
+    :returns: Tuple of (return code, message).
+    """
+    repo_name = repo_path.name
+    staging_path = Path(
+        tempfile.mkdtemp(prefix=f".{repo_name}.tmp-", dir=repo_path.parent)
+    )
+    try:
+        return_code, message = _clone_into(
+            source=source,
+            clone_path=staging_path,
+            repo_name=repo_name,
+            force=True,
+            ref=ref,
+        )
+        if return_code != 0:
+            return return_code, message
+
+        try:
+            replace_directory(staging_path, repo_path)
+        except (OSError, ValueError) as exc:
+            return 1, f"Could not replace the existing clone of '{repo_name}': {exc}"
+        return return_code, message
+    finally:
+        # Gone already after a successful swap; removed here on any failure.
+        shutil.rmtree(staging_path, ignore_errors=True)
+
+
+def _clone_and_checkout(
+    source: str, repo_path: Path, force: bool, ref: Optional[str]
+) -> Tuple[int, str]:
+    """Clone the item into its validated cache directory and checkout the ref.
+
+    :param source: Git repository URL to clone.
+    :param repo_path: Validated repository working copy.
+    :param force: When True, re-clone an existing working copy. It is only
+        replaced once the new clone and checkout succeeded.
+    :param ref: Git ref (tag, branch or commit) to checkout after cloning.
+    :returns: Tuple of (return code, message).
+    """
+    _LOGGER.info("Git clone item...")
+    ########################################################################
+    # Git clone item to the correct path
+    ########################################################################
+    repo_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if force and repo_path.exists():
+        return _replace_clone(source=source, repo_path=repo_path, ref=ref)
+
+    return _clone_into(
+        source=source,
+        clone_path=repo_path,
+        repo_name=repo_path.name,
+        force=force,
+        ref=ref,
+    )
 
 
 def git_clone_item(
@@ -337,7 +393,10 @@ def git_clone_item(
         ``resolve_item_cache_paths``. Its parent is the item cache directory.
     :param dry_run: When True, only the ref and path are validated: nothing
         is cloned, deleted or fetched.
-    :param force: When True, delete an existing clone before cloning again.
+    :param force: When True, clone again even if a working copy exists. The
+        new clone is made in a temporary sibling directory and replaces the
+        existing one only once clone and checkout succeeded, so a failure
+        keeps the previous working copy.
     :param ref: Git ref (tag, branch or commit) to checkout after cloning.
         When provided, the repository is always brought to this ref, even
         when the clone itself is skipped because it already exists, so that

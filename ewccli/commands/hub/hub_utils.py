@@ -8,6 +8,9 @@
 
 """CLI EWC Hub: EWC Hub interaction utils methods."""
 
+import os
+import shutil
+import tempfile
 from dataclasses import dataclass
 from typing import Optional, List, Tuple, Dict
 from pathlib import Path
@@ -224,6 +227,46 @@ def validated_repo_path(command_path: Path, repo_name: str, output_root: Path) -
     if repo_path.is_symlink():
         raise ValueError(f"Repository path '{repo_path}' must not be a symlink.")
     return repo_path
+
+
+def replace_directory(new_dir: Path, target: Path) -> None:
+    """Move a prepared directory onto a target, keeping the target on failure.
+
+    Both directories must be in the same parent directory, so every move is a
+    rename on one filesystem. The existing target is first moved aside into a
+    temporary directory next to it; if the new directory cannot take its
+    place, the target is moved back. The old copy is only deleted once the
+    new one is in place.
+
+    :param new_dir: Prepared directory, a sibling of the target.
+    :param target: Directory to replace (it may be missing).
+    :raises ValueError: If the directories are not siblings or the target is
+        a symlink.
+    :raises OSError: If a move fails. The target is then left as it was; if
+        even moving it back fails, it is kept in the ``.<name>.old-*``
+        directory instead of being deleted.
+    """
+    parent = target.parent
+    if new_dir.parent != parent:
+        raise ValueError(f"'{new_dir}' must be in the same directory as '{target}'.")
+    if target.is_symlink():
+        raise ValueError(f"'{target}' must not be a symlink.")
+
+    backup_dir = Path(tempfile.mkdtemp(prefix=f".{target.name}.old-", dir=parent))
+    old_copy = backup_dir / target.name
+    try:
+        if target.exists():
+            os.replace(target, old_copy)
+        os.replace(new_dir, target)
+    except OSError:
+        if old_copy.exists():
+            # Restore the old copy. Should this fail too, it stays in
+            # backup_dir: never delete the only remaining working copy.
+            os.replace(old_copy, target)
+        backup_dir.rmdir()
+        raise
+    # The new copy is in place: only now is the old one deleted.
+    shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def resolve_item_cache_paths(
