@@ -11,14 +11,13 @@
 import os
 import sys
 import yaml
-import typing
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 import rich_click as click
 from rich.console import Console
 from rich.panel import Panel
 from click import ClickException, Context, Parameter
-from pydantic import ValidationError, create_model
+from pydantic import ValidationError
 
 from ewccli.configuration import config as ewc_hub_config
 from ewccli.utils import download_items
@@ -26,6 +25,10 @@ from ewccli.commands.hub.hub_utils import verify_item_is_deployable
 from ewccli.commands.hub.hub_utils import extract_annotations
 from ewccli.commands.hub.hub_utils import prepare_missing_inputs_error_message
 from ewccli.commands.hub.hub_utils import classify_source
+from ewccli.commands.hub.hub_catalog_types import CatalogTypeError
+from ewccli.commands.hub.hub_catalog_types import SUPPORTED_TYPES_HINT
+from ewccli.commands.hub.hub_catalog_types import build_input_model
+from ewccli.commands.hub.hub_catalog_types import parse_output_spec_types
 from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
@@ -165,12 +168,39 @@ def check_missing_required_inputs(
     return missing_keys
 
 
-def validate_item_input_types(  # noqa: CCR001
-    parsed_inputs: Optional[Dict[str, str]],
-    item_info_input_spec: Optional[List[Dict[str, str]]],
+def check_item_type_declarations(
+    item: str, item_values: Dict[str, Any], path_to_catalog: Path
+) -> None:
+    """Fail early when an item declares input or output types that are not supported.
+
+    :raises ClickException: naming the item, the catalogue and the invalid entry.
+    """
+    try:
+        build_input_model(item_values.get(HubItemCLIKeys.INPUT_SPEC.value, []))
+        parse_output_spec_types(item_values.get(HubItemCLIKeys.OUTPUT_SPEC.value, []))
+    except CatalogTypeError as error:
+        raise ClickException(
+            f"❌ Invalid catalogue entry for item '{item}' in {path_to_catalog}: {error}.\n"
+            f"{SUPPORTED_TYPES_HINT}"
+        ) from None
+
+
+def _format_input_errors(error: ValidationError, expected_types: Dict[str, str]) -> str:
+    """Describe each invalid input together with its declared type."""
+    error_lines = []
+    for err in error.errors():
+        loc = ".".join(str(x) for x in err["loc"])
+        expected_type = expected_types.get(str(err["loc"][0]), "Unknown")
+        error_lines.append(f"{loc}: {err['msg']} (expected type: {expected_type})")
+    return "Invalid input types:\n  " + "\n  ".join(error_lines)
+
+
+def validate_item_input_types(
+    parsed_inputs: Optional[Dict[str, Any]],
+    item_info_input_spec: Optional[List[Dict[str, Any]]],
 ) -> str:
     """
-    Validate parsed_inputs against a schema using Pydantic.
+    Validate parsed_inputs against the types declared in the catalogue, using Pydantic.
 
     schema example:
     [
@@ -182,47 +212,23 @@ def validate_item_input_types(  # noqa: CCR001
 
     Returns:
         "" if all inputs are valid, otherwise a string describing invalid inputs.
+
+    Raises:
+        CatalogTypeError: if the schema itself is invalid, e.g. declares an unsupported type.
     """
     if not item_info_input_spec or not parsed_inputs:
         return ""
 
-    # # Prepare safe globals with all typing names
-    safe_globals = {k: getattr(typing, k) for k in dir(typing) if not k.startswith("_")}
-    safe_globals.update({"Any": Any})  # Add Any from builtins
-
-    # Build a dict of pydantic fields: { field_name: (python_type, required) }
-    fields = {}
-    expected_types_map = {}  # Keep original type strings for error messages
-
-    for entry in item_info_input_spec:
-        name = entry["name"]
-        type_expr = entry["type"]
-        expected_types_map[name] = type_expr  # Save for later display
-
-        try:
-            py_type = eval(type_expr, safe_globals)
-        except Exception:
-            py_type = Any
-
-        fields[name] = (py_type, ...)  # ... = required field
-
-    # Create a dynamic Pydantic model
-    dinamic_inputs = create_model("DynamicInputs", **fields)
+    dynamic_inputs = build_input_model(item_info_input_spec)
 
     try:
-        dinamic_inputs(**parsed_inputs)
-        return ""
-
-    except ValidationError as e:
-        # Build detailed error messages including expected type
-        error_lines = []
-        for err in e.errors():
-            loc = ".".join(str(x) for x in err["loc"])
-            msg = err["msg"]
-            expected_type = expected_types_map.get(err["loc"][0], "Unknown")
-            error_lines.append(f"{loc}: {msg} (expected type: {expected_type})")
-
-        return "Invalid input types:\n  " + "\n  ".join(error_lines)
+        dynamic_inputs(**parsed_inputs)
+    except ValidationError as error:
+        expected_types = {
+            entry["name"]: str(entry["type"]) for entry in item_info_input_spec
+        }
+        return _format_input_errors(error, expected_types)
+    return ""
 
 
 def _is_chunk_separator(char: str, depth: int) -> bool:
@@ -302,8 +308,12 @@ class KeyValueType(click.ParamType):  # type: ignore[misc]
         value: str,
         param: click.Parameter | None,
         ctx: click.Context | None,
-    ) -> Tuple[str, Any]:
-        """Convert key=value inputs to Python literals."""
+    ) -> Tuple[str, str]:
+        """Split key=value inputs, keeping the value as the raw string.
+
+        Values are decoded later by ``_decode_item_inputs``, once the item's
+        declared input types are known.
+        """
         if "=" not in value:
             self.fail(f"'{value}' is not in key=value format", param, ctx)
 
@@ -311,16 +321,33 @@ class KeyValueType(click.ParamType):  # type: ignore[misc]
         key = key.strip()
         raw_value = raw_value.strip()
         _LOGGER.debug(f"Input name: {key}")
-        _LOGGER.debug("Raw value datatype (taken from CLI)")
-        _LOGGER.debug(type(raw_value))
+        return key, raw_value
 
+
+def _decode_item_inputs(
+    raw_inputs: Dict[str, str], item_info_input_spec: List[Dict[str, str]]
+) -> Dict[str, Any]:
+    """Decode raw item input strings, reading inputs declared as ``str`` literally.
+
+    Values are parsed with YAML syntax, except that an input declared as ``str``
+    keeps the raw string when YAML would read it as another type
+    (e.g. ``8080`` or ``no``).
+    """
+    str_inputs = {
+        entry.get("name")
+        for entry in item_info_input_spec or []
+        if str(entry.get("type", "")).strip() == "str"
+    }
+    decoded: Dict[str, Any] = {}
+    for key, raw_value in raw_inputs.items():
         try:
             parsed_value: Any = yaml.safe_load(raw_value)
         except Exception:
             parsed_value = raw_value  # fallback to string
-        _LOGGER.debug("Parsed value datatype (using yaml.safe_load in Python)")
-        _LOGGER.debug(type(parsed_value))
-        return key, parsed_value
+        if key in str_inputs and not isinstance(parsed_value, str):
+            parsed_value = raw_value
+        decoded[key] = parsed_value
+    return decoded
 
 
 _ITEM_INPUT_MESSAGE = (
@@ -503,6 +530,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     item_info_values = item_info.get(HubItemCLIKeys.VALUES.value, {})
     item_info_ewccli = item_info.get(HubItemCLIKeys.EWCCLI.value, {})
     item_info_input_spec = item_info_values.get(HubItemCLIKeys.INPUT_SPEC.value, [])
+    check_item_type_declarations(item, item_info_values, ctx.obj.get("path_to_catalog"))
 
     # Categorize items inputs from the item info in the catalog (Required and Default)
     required_item_inputs, default_item_inputs = categorize_item_inputs(
@@ -512,6 +540,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     # If no item inputs provided by the user, make default as empty dictionary
     if item_inputs is None:
         item_inputs = {}
+    item_inputs.update(_decode_item_inputs(item_inputs, item_info_input_spec))
 
     ###################################
     # Check missing required parameters

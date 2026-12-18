@@ -270,7 +270,7 @@ useful in CI jobs and scripts.
 |------|----------------------|------------|--------------|
 | `--server-name` | `EWC_CLI_SERVER_NAME` | `hub deploy` | Name of the target VM (defaults to the item name). |
 | `--profile` | `EWC_CLI_LOGIN_PROFILE` | `hub deploy`, `infra` | Selects a saved profile from `~/.ewccli/profiles`. For `infra`, put it before the subcommand: `ewc infra --profile NAME create ...`. |
-| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. |
+| `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. Inputs the item declares as `str` are taken literally (e.g. `8080` or `no` stay strings). |
 | `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
 | `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
 | `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
@@ -432,7 +432,7 @@ Attributes of particular interest during Item development and testing include:
 - `sources`, which can be:
     - Public GIT repository URI
     - Absolute path to a local directory with the Item. The path needs to point to an existing non-empty directory
-- `values.inputSpec` is the list of inputs you want the user to be able to provide. Any input without default values is treated as required; users can set them when prompted during deployment, or by passing the `--item-inputs` arg as part of the deploy command.
+- `values.inputSpec` is the list of inputs you want the user to be able to provide. Any input without default values is treated as required; users can set them when prompted during deployment, or by passing the `--item-inputs` arg as part of the deploy command. Every entry needs a `name` and a `type`; see [Item input types](#item-input-types).
 - `values.osImageName`, which can be:
     - The full name of one of the OpenStack image listed on the [EWC Knowledge Base](https://confluence.ecmwf.int/x/pU2xG)
     - The short name of the the OpenStack image; the EWCCLI will auto-resolve to the latest available minor version for the specified operative system
@@ -441,6 +441,32 @@ Attributes of particular interest during Item development and testing include:
 - `values.pathToMainFile` is the relative path to your directory or repository
 - `values.pathToRequirementsFile` is the relative path to your directory or repository
 
+
+### Item input types
+The `type` of each `values.inputSpec` entry declares what values the input accepts. The EWCCLI checks every input value against it (user-provided values and catalogue defaults alike) before deploying.
+
+The `type` of each `values.outputSpec` entry follows the same rules. The EWCCLI does not use outputs yet, but `ewc hub deploy` still rejects an Item whose `outputSpec` declares an unsupported type, lacks a `type` or `name`, or repeats a `name`.
+
+Type declarations are parsed, never executed, and only the following are supported:
+
+| Declaration | Accepts |
+|-------------|---------|
+| `str`, `int`, `float`, `bool` | A single value of that type, or one that converts to it (see below) |
+| `List[T]` | A list whose elements are `T` |
+| `Dict[str, T]` | A mapping from strings to `T` |
+| `Optional[T]` | `T` or `null` |
+| `Union[T1, T2, ...]` | Any of the listed types (`None` may be one of them, but not the only one) |
+
+`T` can be any supported declaration, e.g. `Optional[List[str]]` or `Dict[str, List[int]]`. Dictionary keys must be `str`. Declarations are limited to 200 characters.
+
+Values are checked in pydantic's lax mode, so a value that converts to the declared type without loss is accepted: `"5"`, `5.0` or `true` for `int`, `"1.5"` or `3` for `float`, `"yes"`, `"off"` or `1` for `bool`, and `["1"]` for `List[int]`. The value is passed to the playbook as given, not converted, so playbooks should not rely on the exact type. Values given in `--item-inputs` are read as YAML, so `replicas=5` is already the integer `5`.
+
+Anything else is a catalogue error. This includes `Any` (every input must have a concrete type), bare `List` or `Dict` without type parameters, lowercase generics such as `list`, `dict`, `list[T]` or `dict[str, T]`, the `T1 | T2` union syntax (use `Union[T1, T2]` or `Optional[T]`), and other constructs such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name. An unsupported type is never treated as `Any`: `ewc hub deploy` stops before cloning the Item or creating any resource, and names the Item and the offending input or output.
+
+The following are catalogue errors too:
+- an entry without a `type`;
+- two entries with the same `name`;
+- an input `name` that the EWCCLI cannot validate: one starting with `_`, or one that pydantic refuses as a field name, such as `model_config` or `model_dump`.
 
 ### Running a test
 Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed. Note that `--path-to-catalog` is a `hub` group option, so it goes before the subcommand, and `show`/`deploy` require the item name:
@@ -492,7 +518,7 @@ The following dependencies are not included in the package but they are required
 | rich-click | 1.8.9 | MIT License | https://pypi.org/project/rich-click |
 | prompt_toolkit | 3.0.51 | BSD-3-Clause License | https://python-prompt-toolkit.readthedocs.io/en/stable |
 | pyyaml | 6.0.2 | MIT License | https://pyyaml.org |
-| cryptography | 45.0.6 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
+| cryptography | >=46.0.2,<52 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
 | openstacksdk | >=4.6.0,<5 | Apache Software License (Apache-2.0) | https://docs.openstack.org/openstacksdk/latest/ |
 | ansible | 10.5.0 | GNU General Public License v3 or later (GPLv3+) (GPL-3.0-or-later) | https://www.redhat.com/en/ansible-collaborative |
 | ansible-runner | 2.4.1 | Apache Software License (Apache Software License, Version 2.0) | https://ansible.readthedocs.io/projects/runner/en/latest |
