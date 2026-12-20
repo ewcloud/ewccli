@@ -14,15 +14,7 @@ from ewccli.configuration import config as ewc_hub_config
 
 @pytest.fixture(autouse=True)
 def temp_profiles(tmp_path, monkeypatch):
-    """Redirect the profiles file into a per-test temporary directory.
-
-    ``ewc login`` writes profiles through ``ProfileStore()``, which resolves
-    its default path at call time (see ``ProfileStore.__init__``).  Patching
-    the configuration here therefore sends every read and write — from the
-    CLI code under test and from the tests' own cleanup — to a temp file,
-    instead of leaking profiles into (and overwriting) the real
-    ``~/.ewccli/profiles``.
-    """
+    """Redirect the profiles file to a temp dir so tests never touch ~/.ewccli/profiles."""
     monkeypatch.setattr(
         ewc_hub_config, "EWC_CLI_PROFILES_PATH", tmp_path / "profiles"
     )

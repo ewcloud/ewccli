@@ -31,10 +31,8 @@ def get_status_from_conditions(conditions: List[Dict[str, Any]]) -> Any:
 
 def get_reason_from_conditions(conditions: List[Dict[str, Any]]) -> Any:
     """
-    Extract the reason from the 'Ready' condition if available,
-    otherwise fallback to the first condition's reason.
+    Extract a reason: from 'Ready', else the first 'False' condition, else the first one.
 
-    :param conditions: List of condition dicts from CR status.
     :return: Reason string, or 'N/A' if not found.
     """
     if not conditions:

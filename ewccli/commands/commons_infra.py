@@ -84,16 +84,9 @@ class CreateServerInputs(BaseModel):  # type: ignore[misc]
     @classmethod
     def normalize_extra_volume(cls, v: Any) -> Tuple[int, ...]:  # noqa: CCR001
         """
-        Normalize extra_volume into a tuple[int, ...].
+        Normalize extra_volume (None, int, list or tuple) into a tuple[int, ...].
 
-        Accepted inputs:
-        - None → ()
-        - int → (int,)
-        - list[int] → tuple[int]
-        - tuple[int] → tuple[int]
-
-        Validation:
-        - All sizes must be positive integers.
+        All sizes must be positive integers.
         """
         if v is None:
             return ()
@@ -248,15 +241,8 @@ def get_requested_resources(
 ) -> Dict[str, Any]:
     """Extract the resources a server creation request will consume.
 
-    Resolves the flavour (falling back to the federee/region default when not
-    provided) to obtain vCPUs and RAM, sums root + extra volumes for block
-    storage, and checks whether a floating IP was requested.
-
-    :param server_inputs: The validated server creation inputs.
     :param conn: The OpenStack connection (used to look up the flavour).
-    :param federee: Target federee (used for default flavour lookup).
-    :param region: Target region (used for default flavour lookup).
-    :returns: Dict with cpu, ram_gb, block_gb and floating_ip requested values.
+    :returns: Dict with flavour, cpu, ram_gb, block_gb and floating_ip values.
     """
     cpu: Optional[int] = None
     ram_gb: Optional[float] = None
@@ -288,11 +274,6 @@ def check_requested_resources(  # noqa: CCR001
     requested: Dict[str, Any],
 ) -> bool:
     """Check whether the requested resources fit within the available quotas.
-
-    Compares the resources from ``get_requested_resources`` against the
-    quotas already fetched by ``show_quota_table`` (no additional API calls)
-    and prints a table with a green row when there is enough room and a red
-    row when the request exceeds the available quota.
 
     :param quotas: Quota results returned by ``show_quota_table``.
     :param requested: Dict from ``get_requested_resources``.
@@ -521,24 +502,10 @@ def show_server_inputs_difference_table(
 
 def check_ssh_keys_exist(ssh_public_key_path: Path, ssh_private_key_path: Path) -> bool:
     """
-    Verifies the existence of the specified SSH key files.
+    Check that the SSH key files exist, printing a hint panel if any is missing.
 
-    If either the private or public key file does not exist at the given paths,
-    raises a FileNotFoundError with detailed instructions for resolution.
-
-    Parameters:
-        ssh_private_key_path (Path): Path to the private SSH key file.
-        ssh_public_key_path (Path): Path to the public SSH key file.
-
-    Raises:
-        FileNotFoundError: If one or both SSH key files are missing.
-
-    Environment Variables:
-        EWC_CLI_SSH_PRIVATE_KEY_PATH - optional custom path for the private SSH key.
-        EWC_CLI_SSH_PUBLIC_KEY_PATH  - optional custom path for the public SSH key.
-
-    Example:
-        >>> check_ssh_keys_exist(Path("~/.ssh/id_rsa"), Path("~/.ssh/id_rsa.pub"))
+    Returns:
+        True if both key files exist, False otherwise.
     """
     missing_msgs = []
 
@@ -586,9 +553,6 @@ def normalize_os_image(  # noqa: C901, CCR001, CFQ004
 
     Returns:
         (normalized_value, is_short_name)
-
-        normalized_value: str | None
-        is_short_name: bool
     """
     if image_name is None:
         value_original = ""
@@ -673,18 +637,7 @@ def _retrieve_image_flavour_defaults(
     """
     Retrieve all default image and flavour values for a given federee/region.
 
-    Returns a dictionary where keys are CLI‑style labels (lowercase, hyphenated)
-    and values are the resolved defaults.
-
-    Example output:
-    {
-        "gpu-image-short-name": "Ubuntu-24.04-GPU",
-        "gpu-image-os-complete-name": "Ubuntu 24.04 NV_GRID_Open",
-        "gpu-flavours": ["6cpu-32gbmem-h200.1g.18gb", "11cpu-64gbmem-h200.2g.35gb"],
-        "default-gpu-flavour": "6cpu-32gbmem-h200.1g.18gb",
-        "default-cpu-flavour": "4cpu-4gbmem",
-        "cpu-image-name": "Ubuntu-22.04"
-    }
+    Keys are lowercase, hyphenated labels (e.g. "default-cpu-flavour").
     """
     defaults: Dict[str, Any] = {}
     # --- GPU image for this federee/region ---
@@ -765,20 +718,9 @@ def resolve_image_and_flavor(  # noqa: C901, CCR001, CFQ004, CFQ001, CFQ002
     """
     Resolve both the image and flavor for the given federee.
 
-    Args:
-        conn: Connection to Openstck API
-        federee (str): Target federee ewccli.enums.Federee.
-        region (str): Target region ewccli.enums.Region.
-        flavour_name (Optional[str]): Name of the desired flavor.
-        image_name (Optional[str]): Name of the desired OS image.
-        is_gpu (bool): Whether a GPU-enabled flavor is required.
-
     Returns:
-        Tuple[int, str, Optional[Dict[str, str]]]:
-            - status_code: 0 for success, 1 for error
-            - message: success or error message
-            - result: dict containing 'image_name (long name)', 'normalized_image_name',
-              'flavour_name', on success, None on error
+        (status_code, message, result): status_code is 0 on success, 1 on error;
+        result holds the resolved image and flavour names.
     """
     result: Dict[str, str] = {}
     _LOGGER.debug("Resolve image name and flavour...")
@@ -969,15 +911,9 @@ def resolve_machine_ip(  # noqa: C901, CCR001, CFQ004
     """
     Resolve the internal and external IPs of a machine.
 
-    Args:
-        federee (str): Target federee (e.g., "EUMETSAT", "ECMWF").
-        server_info (dict): Server information returned by the cloud API.
-
     Returns:
-        Tuple[int, str, Optional[Dict[str, Optional[str]]]]:
-            - status_code: 0 for success, 1 for error
-            - message: success or error message
-            - result: dict containing 'internal_ip', 'external_ip' on success, None on error
+        (status_code, message, result): status_code is 0 on success, 1 on error;
+        result holds 'internal_ip_machine' and 'external_ip_machine' on success, None on error.
     """
     try:
         external_ip_machine = None

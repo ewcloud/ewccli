@@ -153,12 +153,7 @@ def test_deploy_help(runner):
 
 
 def test_hub_list_force_reloads_catalog(runner):
-    """`hub list --force` must reload the catalogue after re-downloading.
-
-    Regression test: the group callback loaded items BEFORE the forced
-    re-download, so the first `--force` run showed stale versions and only
-    the second run picked up the new ones.
-    """
+    """Regression: `hub list --force` must reload the catalogue after re-downloading."""
     stale_items = {"old-item": {"version": "1.0.0"}}
     fresh_items = {"new-item": {"version": "2.0.0"}}
 
@@ -402,8 +397,7 @@ spec:
 def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
     runner, tmp_path, type_declaration, expected
 ):
-    """Step 3 of the issue reproduction: a bad type stops the deploy before cloning,
-    connecting to OpenStack or creating a server, and nothing in it is executed."""
+    """A bad type stops the deploy before cloning, connecting or creating a server."""
     marker = tmp_path / "executed"
     catalog = _write_catalog(tmp_path, type_declaration.format(marker=marker))
 
@@ -531,8 +525,7 @@ def test_deploy_accepts_supported_output_type(runner, tmp_path):
 
 
 def test_deploy_aborts_on_unusable_input_name_before_any_side_effect(runner, tmp_path):
-    """An input name pydantic refuses stops the deploy as a catalogue error, before
-    cloning: the early check builds the whole validation model, not just the types."""
+    """An input name pydantic refuses stops the deploy as a catalogue error before cloning."""
     catalog = _write_catalog(tmp_path, "str", input_name="model_config")
 
     with (
@@ -596,12 +589,7 @@ _CATALOG_KEY_UNSET = object()
 
 @pytest.fixture
 def hub_deploy_external_ip(runner, tmp_path, monkeypatch):
-    """Run ``hub deploy`` against a hermetic item and capture the server inputs.
-
-    The helper returned by the fixture accepts ``catalog_external_ip`` (the
-    item's ``ewccli.externalIP`` value), ``args`` (extra CLI flags) and ``env``
-    (environment variables) and returns ``(result, server_inputs)``.
-    """
+    """Return a helper running a hermetic ``hub deploy``; it yields ``(result, server_inputs)``."""
     monkeypatch.delenv("EWC_CLI_EXTERNAL_IP", raising=False)
 
     source_dir = tmp_path / "item-source"
@@ -764,8 +752,7 @@ def test_hub_deploy_explicit_flag_beats_env_var(
 
 
 def test_hub_deploy_reads_str_item_inputs_literally(runner, tmp_path, monkeypatch):
-    """Regression for #259: ``str`` inputs such as ``8080`` or ``no`` must reach
-    Ansible as strings instead of failing type validation as int/bool."""
+    """Regression for #259: ``str`` inputs such as ``8080`` or ``no`` reach Ansible as strings."""
     monkeypatch.delenv("EWC_CLI_ITEM_INPUTS", raising=False)
 
     source_dir = tmp_path / "item-source"

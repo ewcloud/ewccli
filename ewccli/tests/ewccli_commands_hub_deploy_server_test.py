@@ -190,13 +190,7 @@ def test_no_matching_images(finder, conn, monkeypatch):
 
 
 class IPResult(BaseModel):
-    """
-    Pydantic model representing the result of resolving a machine's IPs.
-
-    Attributes:
-        internal_ip_machine (Optional[str]): The internal/private IP of the machine.
-        external_ip_machine (Optional[str]): The external/public IP of the machine.
-    """
+    """Result of resolving a machine's internal and external IPs."""
 
     internal_ip_machine: Optional[str]
     external_ip_machine: Optional[str]
@@ -290,20 +284,6 @@ class IPResult(BaseModel):
     ],
 )
 def test_resolve_machine_ip(federee, server_info, expected_status, expected_result):
-    """
-    Test the resolve_machine_ip function for multiple scenarios.
-
-    Args:
-        federee (str): The federee (EUMETSAT or ECMWF) for which to resolve IPs.
-        server_info (ServerInfo): Server information object with addresses.
-        expected_status (int): Expected status code returned by the function (0 for success, 1 for error).
-        expected_result (Optional[IPResult]): Expected resolved IPs. None for error cases.
-
-    Asserts:
-        - The returned status code matches the expected status.
-        - The resolved internal and external IPs match the expected result if provided.
-        - The result is None in error cases.
-    """
     status, message, result = resolve_machine_ip(
         federee,
         server_info.model_dump(by_alias=True, exclude_none=False),

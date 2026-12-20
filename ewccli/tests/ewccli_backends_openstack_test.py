@@ -334,9 +334,6 @@ def test_add_external_ip_fails_when_not_associated(backend, fake_conn):
 
 
 def test_ssh_key_matches_openstack_true(tmp_path, backend):
-    """
-    Test that matching keys return True.
-    """
 
     key = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDtestkey user@test"
 
@@ -354,9 +351,6 @@ def test_ssh_key_matches_openstack_true(tmp_path, backend):
 
 
 def test_ssh_key_matches_openstack_false(tmp_path, backend):
-    """
-    Test that different keys return False.
-    """
 
     local_key = "ssh-rsa AAAAB3NzaLOCALKEY user@test"
     cloud_key = "ssh-rsa AAAAB3NzaCLOUDKEY user@test"
@@ -375,9 +369,7 @@ def test_ssh_key_matches_openstack_false(tmp_path, backend):
 
 
 def test_ssh_key_matches_openstack_missing_file(tmp_path, backend):
-    """
-    Test that missing public key file raises ValueError.
-    """
+    """A missing public key file raises ValueError."""
 
     missing_path = tmp_path / "missing.pub"
 
@@ -391,9 +383,7 @@ def test_ssh_key_matches_openstack_missing_file(tmp_path, backend):
 
 
 def test_ssh_key_comment_ignored(tmp_path, backend):
-    """
-    Test that comments at the end of the key are ignored.
-    """
+    """Trailing comments on the key are ignored when comparing."""
 
     local_key = "ssh-rsa AAAATESTKEY local@machine"
     cloud_key = "ssh-rsa AAAATESTKEY cloud@server"

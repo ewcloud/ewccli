@@ -33,19 +33,12 @@ class AnsibleBackend:
         env: Optional[Dict[str, str]] = None,
         extra_vars: Optional[str] = None,
     ) -> int:
-        """
-        Run an Ansible task (playbook or ad-hoc module) and stream output live.
+        """Run an Ansible task via ansible-runner and stream output live.
 
-        Parameters:
-        - working_directory_path: Path to Ansible Runner's private_data_dir.
-        - description: Optional description to log.
-        - host: Host pattern for ad-hoc module run (optional).
-        - env: Dictionary of environment variables (optional).
-        - cmdline: command for ansible (optional)
-        - extra_vars: --extra-vars equivalent
-
-        Raises:
-        - RuntimeError on failure.
+        :param working_directory_path: Ansible Runner's private_data_dir.
+        :param host: Host pattern, used only for logging.
+        :param extra_vars: --extra-vars equivalent.
+        :returns: The runner's return code.
         """
         _LOGGER.info(
             'Running: "%s" -> on host: "%s"',

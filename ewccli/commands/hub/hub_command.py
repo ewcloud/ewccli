@@ -202,19 +202,8 @@ def validate_item_input_types(
     """
     Validate parsed_inputs against the types declared in the catalogue, using Pydantic.
 
-    schema example:
-    [
-        {"name": "foo", "type": "str"},
-        {"name": "bar", "type": "List[int]"},
-        {"name": "baz", "type": "Optional[str]"},
-        {"name": "qux", "type": "Union[str, int]"},
-    ]
-
-    Returns:
-        "" if all inputs are valid, otherwise a string describing invalid inputs.
-
-    Raises:
-        CatalogTypeError: if the schema itself is invalid, e.g. declares an unsupported type.
+    Returns "" if all inputs are valid, otherwise a description of invalid inputs.
+    Raises CatalogTypeError if the input spec itself is invalid.
     """
     if not item_info_input_spec or not parsed_inputs:
         return ""
@@ -293,13 +282,8 @@ class KeyValueType(click.ParamType):  # type: ignore[misc]
     def split_envvar_value(self, rv: str) -> List[str]:
         """Split an EWC_CLI_ITEM_INPUTS value into key=value chunks.
 
-        Click's default splits on whitespace only, which breaks the
-        documented list syntax (``names="['a', 'b']"``) because the list
-        itself contains spaces: the chunk ``'b']`` then fails the
-        key=value check. This splitter honours both separators (whitespace
-        and commas) but only at the top level: commas and spaces inside
-        brackets ``[...]``/``{...}``/``(...)`` or inside quotes are kept
-        as part of the same chunk, so YAML list/dict literals survive.
+        Splits on top-level whitespace and commas only, so bracketed or quoted
+        YAML literals (e.g. ``names="['a', 'b']"``) stay in one chunk.
         """
         return [chunk for chunk in _split_top_level_chunks(rv) if chunk]
 

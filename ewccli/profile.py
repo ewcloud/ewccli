@@ -226,7 +226,7 @@ class ProfileStore:
 
     def save_default(self, data: ProfileData) -> None:
         """
-        Save the default login profile only if it does not exist.
+        Save the default login profile, overwriting any existing one.
         """
         default_name = ewc_hub_config.EWC_CLI_DEFAULT_PROFILE_NAME
 
@@ -241,15 +241,7 @@ class ProfileStore:
         """
         Delete a profile from the profiles file.
 
-        Parameters
-        ----------
-        name : str
-            Name of the profile to delete.
-
-        Raises
-        ------
-        click.Abort
-            If the profile does not exist or the profiles file is missing/empty.
+        Raises click.Abort if the profile or the profiles file does not exist.
         """
         # Case 1: file missing or empty
         if not self.path.exists() or not self.cfg.sections():

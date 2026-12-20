@@ -279,12 +279,7 @@ class KubernetesBackend:
         self,
         namespace: str,
     ) -> list:
-        """List pods in namespace.
-
-        pods = list_pods(namespace="default")
-        for pod in pods.items:
-            print(pod.metadata.name)
-        """
+        """List pods in namespace (returns a V1PodList; iterate ``.items``)."""
         return self.core_api.list_namespaced_pod(namespace=namespace)
 
     def list_custom_resource_definitions(
@@ -294,10 +289,6 @@ class KubernetesBackend:
         List all Custom Resource Definitions (CRDs) in the cluster.
 
         :return: List of dicts with keys: kind, group, version, plural
-
-        crds = list_custom_resource_definitions()
-        for crd in crds:
-            print(f"{crd['kind']} - {crd['group']}/{crd['version']} (plural: {crd['plural']})")
         """
         crds = self.api.list_custom_resource_definition()
         result = []

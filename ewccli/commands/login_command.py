@@ -473,15 +473,7 @@ def _resolve_default_paths(
 
 def init_command(data: LoginInput) -> None:
     """
-    Initialize an EWC CLI login session.
-
-    This orchestrates:
-    - federee selection
-    - region selection
-    - profile resolution
-    - SSH key validation or generation
-    - OpenStack credential resolution
-    - persistence of the login profile
+    Initialize an EWC CLI login session and persist the resulting profile.
     """
     # 1.1 Resolve federee
     if not data.federee:
@@ -585,15 +577,7 @@ def _resolve_ssh_keys(
     resolved_profile: str,
 ) -> tuple[str, str]:
     """
-    Resolve SSH keypair for the login flow.
-
-    Delegates all SSH key validation and generation logic to
-    `check_and_generate_ssh_keys`, which uses SSHKeyManager internally.
-
-    Returns
-    -------
-    tuple[str, str]
-        The resolved private and public SSH key paths.
+    Resolve the (private, public) SSH key paths for the login flow.
     """
     return check_and_generate_ssh_keys(
         ssh_public_key_path=ssh_public_key_path,
@@ -608,16 +592,10 @@ def _resolve_openstack_credentials(  # noqa: CCR001
     cloud_name: str = "openstack",
 ) -> tuple[str, str]:
     """
-    Resolve OpenStack application credentials.
+    Resolve the OpenStack application credential (ID, secret) pair.
 
-    If a valid OpenStack clouds.yaml is detected, credentials are skipped.
-    Otherwise, missing values are retrieved from environment variables
-    or prompted interactively.
-
-    Returns
-    -------
-    tuple[str, str]
-        The resolved (ID, secret) pair.
+    Read from clouds.yaml when available, otherwise from environment variables
+    or interactive prompts.
     """
     if openstack_config_available(cloud_name=cloud_name):
         os_cloud_config_file_path = os.getenv("OS_CLIENT_CONFIG_FILE")
@@ -693,12 +671,7 @@ def _resolve_openstack_credentials(  # noqa: CCR001
 
 def _ensure_profile_not_exists(store: ProfileStore, resolved_profile: str) -> None:
     """
-    Ensure that a profile with the given name does not already exist.
-
-    Raises
-    ------
-    click.Abort
-        If the profile already exists.
+    Abort (click.Abort) if a profile with the given name already exists.
     """
     if store.exists(resolved_profile):
         click.secho(

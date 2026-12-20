@@ -46,10 +46,7 @@ class FakeOpenstackBackend:
         pass  # skip real OpenStack connection
 
     def find_latest_image(self, conn, prefix: str, federee: str, region: str):
-        """
-        Fake backend implementation that simulates the real find_latest_image()
-        but without calling OpenStack.
-        """
+        """Fake find_latest_image() that does not call OpenStack."""
 
         class FakeImage:
             def __init__(self, name):
@@ -1209,8 +1206,7 @@ def test_create_server_command_success(conn):
 
 
 def test_create_server_command_insufficient_quota_exits(conn):
-    """When the requested resources exceed the quota, the command must exit
-    before deploying anything."""
+    """Exceeding the quota exits before deploying anything."""
     backend = MagicMock()
 
     server_inputs = {

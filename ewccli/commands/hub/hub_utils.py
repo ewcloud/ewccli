@@ -90,15 +90,10 @@ def extract_annotations(
 
 def classify_source(source: str) -> str:
     """
-    Classify a source string as:
-      - 'github'     → GitHub HTTPS repo URL compatible with check_github_repo_accessible()
-      - 'directory'  → local directory
-      - 'unknown'    → neither
+    Classify a source as 'github' (HTTPS GitHub repo URL) or 'directory'
+    (absolute path to a non-empty local directory).
 
-    Notes:
-    - GitHub URLs must be HTTPS and like:
-        https://github.com/user/repo
-        https://github.com/user/repo.git
+    Raises click.BadParameter if it is neither.
     """
     path = Path(source)
 

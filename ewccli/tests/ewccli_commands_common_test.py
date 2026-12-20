@@ -21,9 +21,7 @@ from ewccli.commands.commons import (
 
 @pytest.fixture
 def console_capture(monkeypatch):
-    """
-    Capture Rich console output so we can assert on the rendered table.
-    """
+    """Capture Rich console output so we can assert on the rendered table."""
     console = Console(record=True)
     monkeypatch.setattr("ewccli.commands.commons.console", console)
     return console

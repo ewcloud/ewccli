@@ -133,9 +133,7 @@ def test_none_parsed_inputs_returns_empty_string(item_schema):
 
 
 def test_unquoted_list_string_is_invalid():
-    """
-    Your implementation treats a quoted list string (\"['a','b']\") as invalid for List[str].
-    """
+    """A quoted list string (\"['a','b']\") is invalid for List[str]."""
     parsed_inputs = {"list_key": "['a','b']"}
     schema = [{"name": "list_key", "type": "List[str]"}]
 
@@ -147,12 +145,7 @@ def test_unquoted_list_string_is_invalid():
 
 
 def test_real_unquoted_list_failure():
-    """
-    Simulate user passing:
-        --item-input list_key=[a,b]
-    which cannot be literal_eval'ed and becomes a raw string "[a,b]".
-    """
-
+    """``--item-input list_key=[a,b]`` arrives as the raw string "[a,b]" and is invalid."""
     parsed_inputs = {"list_key": "[a,b]"}  # cannot literal_eval correctly
     schema = [{"name": "list_key", "type": "List[str]"}]
 
@@ -163,10 +156,7 @@ def test_real_unquoted_list_failure():
 
 
 def test_parsing_of_literal_eval_strings_fails_for_list():
-    """
-    literal_eval is not used in your real implementation for list parsing.
-    The string \"['a','b']\" is invalid.
-    """
+    """List inputs are not literal_eval'ed, so \"['a','b']\" is invalid."""
     ctx_values = [("names", "['a','b']")]
 
     parsed = dict(ctx_values)
@@ -386,11 +376,7 @@ def test_flags_still_work(item_inputs_command):
 
 
 def test_categorize_item_inputs_does_not_mutate_deploy_params():
-    """Regression: the function used to overwrite ctx.command.params[3]
-    (which is --flavour-name, not --item-inputs) with a click.Choice over
-    dicts, corrupting the shared command object so a second invocation in
-    the same process failed with "TypeError: unhashable type: 'dict'".
-    """
+    """Regression: overwriting ctx.command.params broke a second invocation in-process."""
     from ewccli.commands.hub.hub_command import (
         categorize_item_inputs,
         ewc_hub_command,
