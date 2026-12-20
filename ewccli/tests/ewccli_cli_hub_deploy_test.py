@@ -234,7 +234,7 @@ def test_deploy_dry_run_minimal(runner):
 
 
 def test_deploy_ssh_flags_removed(runner, tmp_path, valid_private_key_pem, valid_public_key_openssh):
-    """SSH key flags are login-only now (issue #188): hub deploy must reject them."""
+    """SSH key flags are login-only: hub deploy must reject them."""
     pub_key = tmp_path / "id_rsa.pub"
     priv_key = tmp_path / "id_rsa"
 
@@ -280,9 +280,6 @@ def test_deploy_uses_profile_ssh_keys(
     assert result.exit_code == 0
 
 
-# -----------------------------
-# _validate_item EWCCLI-compatibility check (issue #197)
-# -----------------------------
 def _make_ctx(items):
     return SimpleNamespace(obj={"items": items})
 
@@ -351,9 +348,6 @@ def test_validate_item_rejects_compatible_but_not_deployable():
     assert "not deployable" in str(exc.value)
 
 
-# -----------------------------
-# Catalogue inputSpec type declarations (issue #229)
-# -----------------------------
 def _write_catalog(tmp_path, type_declaration, input_name="a", output_spec=""):
     catalog = tmp_path / "bad-items.yaml"
     catalog.write_text(
@@ -464,7 +458,7 @@ def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
 def test_deploy_aborts_on_invalid_output_type_before_any_side_effect(
     runner, tmp_path, output_type, expected
 ):
-    """outputSpec types follow the same rules as inputSpec types (task 7 of #229)."""
+    """outputSpec types follow the same rules as inputSpec types."""
     output_spec = f"""        outputSpec:
           - name: result
             type: {output_type}"""
@@ -581,9 +575,7 @@ def test_deploy_error_names_the_default_catalog(runner, tmp_path):
     )
     m_clone.assert_not_called()
 
-# -----------------------------
-# External IP override (issue #220)
-# -----------------------------
+
 _CATALOG_KEY_UNSET = object()
 
 
@@ -752,7 +744,7 @@ def test_hub_deploy_explicit_flag_beats_env_var(
 
 
 def test_hub_deploy_reads_str_item_inputs_literally(runner, tmp_path, monkeypatch):
-    """Regression for #259: ``str`` inputs such as ``8080`` or ``no`` reach Ansible as strings."""
+    """``str`` inputs such as ``8080`` or ``no`` reach Ansible as strings."""
     monkeypatch.delenv("EWC_CLI_ITEM_INPUTS", raising=False)
 
     source_dir = tmp_path / "item-source"

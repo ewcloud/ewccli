@@ -259,7 +259,7 @@ def test_create_ssh_flags_removed(
     print("EXCEPTION:", result.exception)
     print("TRACEBACK:", result.exc_info)
 
-    # SSH key flags are login-only now (issue #188): infra create must reject them.
+    # SSH key flags are login-only: infra create must reject them.
     assert result.exit_code != 0
     # rich_click renders usage errors in a panel; just verify the flag is rejected.
     assert "--ssh-public-key-path" in result.output or "option" in result.output.lower()
@@ -309,9 +309,6 @@ def test_create_success(runner, mock_create_server, mock_openstack_connect):
     assert "ssh -i" in result.output
 
 
-# -----------------------------
-# External IP option (issue #220)
-# -----------------------------
 def test_create_help_exposes_external_ip_flags(runner):
     result = runner.invoke(cli, ["infra", "create", "--help"])
 

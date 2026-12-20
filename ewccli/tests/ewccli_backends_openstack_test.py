@@ -166,11 +166,6 @@ def test_delete_volumes_failure(backend, fake_conn):
     assert "failed" in msg
 
 
-#############################################################
-# External IP (issue #194)
-#############################################################
-
-
 def make_network(name, network_id, is_router_external=False):
     return SimpleNamespace(
         name=name,
@@ -327,10 +322,6 @@ def test_add_external_ip_fails_when_not_associated(backend, fake_conn):
     assert result.success is False
     assert ip is None
     assert "not associated" in message
-
-
-#############################################################
-#############################################################
 
 
 def test_ssh_key_matches_openstack_true(tmp_path, backend):

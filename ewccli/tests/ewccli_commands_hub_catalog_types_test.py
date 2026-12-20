@@ -6,7 +6,7 @@
 # See the LICENSE file for more details
 
 
-"""Tests for parsing catalogue inputSpec type declarations (issue #229)."""
+"""Tests for parsing catalogue inputSpec type declarations."""
 
 from typing import Optional, Union
 

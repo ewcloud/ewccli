@@ -680,8 +680,7 @@ def pre_delete_server(  # noqa: C901, CCR001, CFQ004, CFQ001
 
     # Servers in ERROR state (or not yet booted) have no addresses:
     # there is no floating IP to detach, so skip IP resolution and
-    # continue with the rest of the pre-delete steps (issue: VM in
-    # ERROR state cannot be deleted).
+    # continue with the rest of the pre-delete steps.
     if not server_info.get("addresses"):
         _LOGGER.warning(
             f"Server {server_name} has no network addresses "

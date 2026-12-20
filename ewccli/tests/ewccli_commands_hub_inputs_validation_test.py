@@ -370,11 +370,6 @@ def test_flags_still_work(item_inputs_command):
     assert _decode_item_inputs(parsed, []) == {"a": 1, "names": ["x", "y"]}
 
 
-# ------------------------------------------------------------
-# Regression: categorize_item_inputs must not mutate command params
-# ------------------------------------------------------------
-
-
 def test_categorize_item_inputs_does_not_mutate_deploy_params():
     """Regression: overwriting ctx.command.params broke a second invocation in-process."""
     from ewccli.commands.hub.hub_command import (
@@ -482,10 +477,6 @@ def test_unusable_input_name_is_a_catalog_error_not_a_crash(name, message):
     with pytest.raises(CatalogTypeError, match=message):
         validate_item_input_types({name: "x"}, [{"name": name, "type": "int"}])
 
-# ------------------------------------------------------------
-# Issue #259: inputs declared as str are read literally
-# ------------------------------------------------------------
-
 
 @pytest.mark.parametrize(
     "declared_type,raw_value,expected",
@@ -524,7 +515,7 @@ def test_decode_item_inputs_without_spec_uses_yaml():
     assert _decode_item_inputs({"a": "8080", "b": "no"}, []) == {"a": 8080, "b": False}
 
 
-# inputSpec of the two items in the live catalogue (version 1.14.0) named in #259
+# inputSpec of two items in the live catalogue (version 1.14.0)
 NGINX_PROXY_MANAGER_SPEC = [
     {"name": "npm_admin_ui_port", "type": "str", "default": "8080"},
     {"name": "os_security_group_name", "type": "str", "default": "nginx-proxy-manager"},
@@ -545,7 +536,7 @@ DATA_TAILOR_SPEC = [
 ]
 
 
-def test_issue_259_nginx_proxy_manager_overrides_validate():
+def test_nginx_proxy_manager_str_overrides_validate():
     # npm_admin_ui_port="8080": the shell removes the quotes before ewccli sees them
     raw = {"npm_admin_ui_port": "8080", "os_security_group_name": "nginx-proxy-manager"}
     decoded = _decode_item_inputs(raw, NGINX_PROXY_MANAGER_SPEC)
@@ -557,7 +548,7 @@ def test_issue_259_nginx_proxy_manager_overrides_validate():
     assert validate_item_input_types(decoded, NGINX_PROXY_MANAGER_SPEC) == ""
 
 
-def test_issue_259_data_tailor_overrides_validate():
+def test_data_tailor_str_overrides_validate():
     installer = (
         "https://github.com/conda-forge/miniforge/releases/latest/download/"
         "Miniforge3-Linux-x86_64.sh"

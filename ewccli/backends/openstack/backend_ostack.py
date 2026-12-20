@@ -1183,7 +1183,7 @@ class OpenstackBackend:
     ) -> Network:
         """Resolve the external network used to allocate floating IPs.
 
-        Manila/SFS networks are skipped: their floating IPs are not internet reachable (#194).
+        Manila/SFS networks are skipped: their floating IPs are not internet reachable.
         """
         configured_name = ewc_hub_config.DEFAULT_EXTERNAL_NETWORK_MAP.get(federee)
 
@@ -1218,7 +1218,7 @@ class OpenstackBackend:
     ) -> Any:
         """Return the server port on ``network_name``, falling back to the first port.
 
-        Servers may also have a manila/SFS port, which must not get the floating IP (#194).
+        Servers may also have a manila/SFS port, which must not get the floating IP.
         """
         ports = list(conn.network.ports(device_id=server.id))
         if not ports:
@@ -1285,7 +1285,7 @@ class OpenstackBackend:
 
             # Only reuse floating IPs allocated on the external network:
             # a DOWN floating IP on the manila/SFS network is not
-            # internet reachable (issue #194).
+            # internet reachable.
             floating_ips = list(
                 conn.network.ips(status="DOWN", floating_network_id=network.id)
             )

@@ -136,9 +136,6 @@ def test_show_item_table_renders_defaults(console_capture, sample_hub_item):
     assert "Security Group/s: sg-123,sg-456" in output
 
 
-# -----------------------------
-# is_ewccli_compatible (issue #197)
-# -----------------------------
 def test_is_ewccli_compatible_true():
     item = {"annotations": {"others": "EWCCLI-compatible"}}
     assert is_ewccli_compatible(item) is True
