@@ -57,6 +57,7 @@ The item metadata schema (`values.inputSpec`, `osImageName`, `osSecurityGroups`,
 - Pushing to the upstream is by default not allowed, unless otherwised request.
 - Branches that include coding agents commits require manual PR creation and test triggering by the `ewccli` maintainer team.
 - Do not reference GitHub issues, PRs, tasks or "regressions" in code or tests: no section-title comments or banners (e.g. `# --- External IP (issue #220) ---`), no issue numbers in docstrings or comments, and no test names like `test_issue_259_*`. Name and describe tests by the behaviour they check; issue references belong in commit messages and PR descriptions. This is considered bad-practice.
+- Function, method and class docstrings use the reStructuredText (reST/Sphinx) style: a short summary, then `:param <name>:`, `:return:` and `:raises <Exception>:` fields where relevant. Omit `:type:`/`:rtype:` when type hints already cover them. Don't use Google, NumPy or Epytext styles.
 - Available GitHub workflows run unittest and end-to-end tests for supported Ansible Items. 
 - End-to-end tests are not supposed or allowed to run from any runtime other than that of GitHub shared-runner, mainly because OpenStack credentials to the sandbox tenancy are ingested as GitHub Actions 
 - The EWCCLI maintainer team is the only allowed and responsible for end-to-end tests run, and feedback to the contributors (i.e. end-to-end tests failure logs).
