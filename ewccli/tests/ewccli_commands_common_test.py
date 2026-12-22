@@ -21,9 +21,7 @@ from ewccli.commands.commons import (
 
 @pytest.fixture
 def console_capture(monkeypatch):
-    """
-    Capture Rich console output so we can assert on the rendered table.
-    """
+    """Capture Rich console output so we can assert on the rendered table."""
     console = Console(record=True)
     monkeypatch.setattr("ewccli.commands.commons.console", console)
     return console
@@ -138,9 +136,6 @@ def test_show_item_table_renders_defaults(console_capture, sample_hub_item):
     assert "Security Group/s: sg-123,sg-456" in output
 
 
-# -----------------------------
-# is_ewccli_compatible (issue #197)
-# -----------------------------
 def test_is_ewccli_compatible_true():
     item = {"annotations": {"others": "EWCCLI-compatible"}}
     assert is_ewccli_compatible(item) is True

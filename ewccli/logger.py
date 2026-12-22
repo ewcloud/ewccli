@@ -18,7 +18,6 @@ from rich.logging import RichHandler
 from ewccli.configuration import config as ewc_hub_config
 
 
-# Optionally use rich Console globally
 console = Console()
 
 
@@ -31,7 +30,6 @@ class UTCFormatter(logging.Formatter):
         if datefmt:
             s = dt.strftime(datefmt)
         else:
-            # Default format with UTC indication
             s = dt.strftime("%Y-%m-%d %H:%M:%S UTC")
         return s
 
@@ -41,7 +39,6 @@ def get_logger(name: Optional[str] = None) -> Logger:
     logger = logging.getLogger(name)
 
     if not logger.hasHandlers():  # Avoid adding handlers multiple times
-        # Set log level from config
         level = logging.INFO
         if getattr(ewc_hub_config, "EWC_CLI_DEBUG_LEVEL", "").upper() == "DEBUG":
             level = logging.DEBUG

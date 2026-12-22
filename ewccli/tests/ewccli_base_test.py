@@ -12,13 +12,7 @@ from pydantic import BaseModel, Field
 
 
 class Address(BaseModel):
-    """
-    Pydantic model representing a single IP address entry for a server.
-
-    Attributes:
-        addr (str): The IP address.
-        OS_EXT_IPS_type (Optional[str]): The type of IP, e.g., "fixed" or "floating".
-    """
+    """A single IP address entry for a server."""
 
     addr: str
     OS_EXT_IPS_type: Optional[str] = Field(None, alias="OS-EXT-IPS:type")

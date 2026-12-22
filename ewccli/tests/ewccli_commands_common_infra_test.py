@@ -33,32 +33,24 @@ from ewccli.commands.commons_infra import post_deploy_server_setup
 from ewccli.commands.commons_infra import check_server_conflict_with_inputs
 
 
-# --- Fake OpenstackBackend for testing -------------------------------------
 class FakeImage:
     def __init__(self, name: str):
         self.name = name
         self.created_at = datetime.now(timezone.utc)
 
 
-# --- Mock backend completely -------------------------------------------------
 class FakeOpenstackBackend:
     def __init__(self, *args, **kwargs):
-        pass  # skip real OpenStack connection
+        pass
 
     def find_latest_image(self, conn, prefix: str, federee: str, region: str):
-        """
-        Fake backend implementation that simulates the real find_latest_image()
-        but without calling OpenStack.
-        """
+        """Fake find_latest_image() that does not call OpenStack."""
 
         class FakeImage:
             def __init__(self, name):
                 self.name = name
                 self.created_at = "20250202020202"
 
-        # -------------------------
-        # CPU short names
-        # -------------------------
         if prefix.startswith("Ubuntu-22.04"):
             return FakeImage("Ubuntu-22.04-20250202020202")
 
@@ -71,31 +63,21 @@ class FakeOpenstackBackend:
         if prefix.startswith("Rocky-8"):
             return FakeImage("Rocky-8-20250202020202")
 
-        # -------------------------
-        # GPU short names
-        # -------------------------
         if prefix.startswith("Rocky-9-GGPU") or prefix.startswith("Rocky-9-GPU"):
             return FakeImage("Rocky-9.6-GPU-20250202020202")
 
         if prefix.startswith("Ubuntu-24.04-GPU"):
             return FakeImage("Ubuntu 24.04 NV_GRID_Open")
 
-        # -------------------------
-        # GPU long names (OpenStack)
-        # -------------------------
         if prefix == "Ubuntu 24.04 NV_GRID_Open":
             return FakeImage("Ubuntu 24.04 NV_GRID_Open")
 
         if prefix == "Rocky-9.6-GPU":
             return FakeImage("Rocky-9.6-GPU-20250202020202")
 
-        # -------------------------
-        # No match
-        # -------------------------
         return None
 
 
-# --- Fixtures ---------------------------------------------------------------
 @pytest.fixture
 def backend():
     return FakeOpenstackBackend()
@@ -103,12 +85,8 @@ def backend():
 
 @pytest.fixture
 def conn():
-    return MagicMock()  # mock OpenStack connection
+    return MagicMock()
 
-
-# ---------------------------------------------------------------------------
-# PARAMETRIC MATRIX FOR ALL FEDEREE + REGION GPU DEFAULTS
-# ---------------------------------------------------------------------------
 
 GPU_DEFAULT_MATRIX = [
     # federee, region, short_gpu_name, os_gpu_name, default_gpu_flavour
@@ -162,10 +140,6 @@ def test_gpu_defaults_all_regions(
             is_gpu=True,
         )
 
-
-# ---------------------------------------------------------------------------
-# PARAMETRIC MATRIX FOR ALL CPU DEFAULTS
-# ---------------------------------------------------------------------------
 
 CPU_DEFAULT_MATRIX = [
     ("ECMWF", "CCI1", ewc_hub_config.DEFAULT_CPU_FLAVOURS_MAP["ECMWF"]["CCI1"]),
@@ -264,11 +238,6 @@ def test_resolve_specific_image(conn, backend):
     assert result["flavour_name"] == "6cpu-32gbmem-h200.1g.18gb"
 
 
-# ---------------------------------------------------------------------------
-# GPU FLAVOUR MISMATCH FOR ALL REGIONS
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "federee, region",
     [
@@ -301,11 +270,6 @@ def test_gpu_flavour_mismatch_all_regions(conn, backend, federee, region):
     assert "Invalid flavour" in msg
 
 
-# ---------------------------------------------------------------------------
-# GPU IMAGE MISMATCH FOR ALL REGIONS
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "federee, region",
     [
@@ -331,11 +295,6 @@ def test_gpu_image_mismatch_all_regions(conn, backend, federee, region):
 
     assert code == 1
     assert "Invalid image" in msg
-
-
-# ---------------------------------------------------------------------------
-# GPU IMAGE REQUIRES GPU FLAVOUR FOR ALL REGIONS
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -369,9 +328,6 @@ def test_gpu_image_requires_gpu_flavour_all_regions(conn, backend, federee, regi
     assert "Invalid flavour" in msg
 
 
-# ---------------------------------------------------------------------------
-# CPU SHORT NAMES (exact match)
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize("cpu_image", ewc_hub_config.EWC_CLI_CPU_IMAGES)
 def test_normalize_cpu_short_names(cpu_image):
     normalized, is_short = normalize_os_image(
@@ -383,9 +339,6 @@ def test_normalize_cpu_short_names(cpu_image):
     assert is_short is True
 
 
-# ---------------------------------------------------------------------------
-# EUMETSAT GPU: exact OS GPU names
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "federee, region, os_gpu",
     [
@@ -411,9 +364,6 @@ def test_normalize_eumetsat_gpu_os_names(federee, region, os_gpu):
     assert is_short is False
 
 
-# ---------------------------------------------------------------------------
-# EUMETSAT GPU: short names → OS GPU names
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "federee, region, short_gpu",
     [
@@ -432,9 +382,6 @@ def test_normalize_eumetsat_gpu_short_names(federee, region, short_gpu):
     assert is_short is True
 
 
-# ---------------------------------------------------------------------------
-# ECMWF GPU: short name → OS GPU name
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "region, short_gpu",
     [
@@ -453,9 +400,6 @@ def test_normalize_ecmwf_gpu_short_names(region, short_gpu):
     assert is_short is True
 
 
-# ---------------------------------------------------------------------------
-# ECMWF GPU: Rocky-9.6-GPU-<timestamp> → Rocky-9.6-GPU
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "region, image_name",
     [
@@ -471,13 +415,9 @@ def test_normalize_ecmwf_gpu_timestamp(region, image_name):
         region=region,
     )
     assert normalized == expected
-    # short name only if identical
     assert is_short == (normalized == image_name)
 
 
-# ---------------------------------------------------------------------------
-# Rocky standard normalization: Rocky-9.6-<timestamp> → Rocky-9
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "image_name, expected",
     [
@@ -495,9 +435,6 @@ def test_normalize_rocky_standard(image_name, expected):
     assert is_short == (expected == image_name)
 
 
-# ---------------------------------------------------------------------------
-# Ubuntu standard normalization: Ubuntu-24.04-<timestamp> → Ubuntu-24.04
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "image_name, expected",
     [
@@ -515,9 +452,6 @@ def test_normalize_ubuntu_standard(image_name, expected):
     assert is_short == (expected == image_name)
 
 
-# ---------------------------------------------------------------------------
-# Invalid images → None
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "image_name",
     [
@@ -540,8 +474,6 @@ def test_normalize_invalid_images(image_name):
     assert is_short is False
 
 
-#################################################################################################
-# --- Tests ---
 def test_get_deployed_server_info_eumetsat_private_and_manila():
     """Test EUMETSAT federee with private and manila-network addresses."""
     server = ServerInfo(
@@ -665,12 +597,10 @@ def test_pre_deploy_server_setup_invalid_encoded_keys(conn):
 
 def test_pre_deploy_server_setup_success(conn):
 
-   # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
@@ -726,12 +656,10 @@ def test_pre_deploy_server_setup_success(conn):
 
 def test_pre_deploy_server_setup_invalid_inputs(conn):
 
-   # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
@@ -829,7 +757,7 @@ def test_identify_server_reconfiguration_wrong_origin(conn):
     }
 
     fake_server = MagicMock()
-    fake_server.metadata = {"deployed": "manual"}  # NOT ewccli
+    fake_server.metadata = {"deployed": "manual"}
 
     conn.get_server.return_value = fake_server
 
@@ -1008,10 +936,8 @@ def test_deploy_server_force_creates_when_server_is_missing(conn, monkeypatch):
 def test_post_deploy_server_setup_success(conn):
     backend = MagicMock()
 
-    # initial server_info passed to the function
     initial_server_info = MagicMock()
 
-    # server returned after refresh
     refreshed_server_info = MagicMock()
     conn.get_server.return_value = refreshed_server_info
 
@@ -1100,8 +1026,7 @@ def test_create_server_command_success(conn):
         "server_info": {"id": "123", "name": "vm1"},
     }
 
-    # Resources requested by this server creation (as computed by
-    # get_requested_resources from the flavour + volumes + FIP flag).
+    # As computed by get_requested_resources from the flavour, volumes and FIP flag.
     requested_resources = {
         "flavour": "4cpu-4gbmem",
         "cpu": 4,
@@ -1194,8 +1119,6 @@ def test_create_server_command_success(conn):
     mock_identify.assert_called_once()
     mock_deploy.assert_called_once()
 
-    # Quota steps: resources computed from the resolved flavour, quota table
-    # shown once, and the sufficiency check receives the fetched quotas.
     mock_requested.assert_called_once()
     assert mock_requested.call_args.kwargs["flavour_name"] == "4cpu-4gbmem"
     assert mock_requested.call_args.kwargs["root_volume"] == 30
@@ -1209,8 +1132,7 @@ def test_create_server_command_success(conn):
 
 
 def test_create_server_command_insufficient_quota_exits(conn):
-    """When the requested resources exceed the quota, the command must exit
-    before deploying anything."""
+    """Exceeding the quota exits before deploying anything."""
     backend = MagicMock()
 
     server_inputs = {

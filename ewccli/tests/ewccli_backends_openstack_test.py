@@ -72,14 +72,12 @@ def test_create_volumes_dry_run(backend, fake_conn):
 
 
 def test_create_volumes_success(backend, fake_conn):
-    # Mock create_volume → returns fake volume objects
     created = [
         make_volume("vol1", status="creating"),
         make_volume("vol2", status="creating"),
     ]
     fake_conn.block_storage.create_volume.side_effect = created
 
-    # Mock wait_for_status → returns ready volumes
     ready = [
         make_volume("vol1", status="available"),
         make_volume("vol2", status="available"),
@@ -99,7 +97,6 @@ def test_create_volumes_success(backend, fake_conn):
     assert vols[0].status == "available"
     assert "Successfully created" in msg
 
-    # Metadata merged correctly
     fake_conn.block_storage.create_volume.assert_any_call(
         size=10,
         name=ANY,
@@ -151,7 +148,6 @@ def test_delete_volumes_failure(backend, fake_conn):
     vol = make_volume("vol1", metadata={"ewccli": "true"})
     fake_conn.block_storage.volumes.return_value = [vol]
 
-    # First attempt fails, second attempt fails → error recorded
     fake_conn.block_storage.delete_volume.side_effect = Exception("boom")
 
     res, deleted, msg = backend.delete_volumes(
@@ -164,11 +160,6 @@ def test_delete_volumes_failure(backend, fake_conn):
     assert res.changed is False
     assert deleted == []
     assert "failed" in msg
-
-
-#############################################################
-# External IP (issue #194)
-#############################################################
 
 
 def make_network(name, network_id, is_router_external=False):
@@ -329,14 +320,7 @@ def test_add_external_ip_fails_when_not_associated(backend, fake_conn):
     assert "not associated" in message
 
 
-#############################################################
-#############################################################
-
-
 def test_ssh_key_matches_openstack_true(tmp_path, backend):
-    """
-    Test that matching keys return True.
-    """
 
     key = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDtestkey user@test"
 
@@ -354,9 +338,6 @@ def test_ssh_key_matches_openstack_true(tmp_path, backend):
 
 
 def test_ssh_key_matches_openstack_false(tmp_path, backend):
-    """
-    Test that different keys return False.
-    """
 
     local_key = "ssh-rsa AAAAB3NzaLOCALKEY user@test"
     cloud_key = "ssh-rsa AAAAB3NzaCLOUDKEY user@test"
@@ -375,9 +356,7 @@ def test_ssh_key_matches_openstack_false(tmp_path, backend):
 
 
 def test_ssh_key_matches_openstack_missing_file(tmp_path, backend):
-    """
-    Test that missing public key file raises ValueError.
-    """
+    """A missing public key file raises ValueError."""
 
     missing_path = tmp_path / "missing.pub"
 
@@ -391,9 +370,7 @@ def test_ssh_key_matches_openstack_missing_file(tmp_path, backend):
 
 
 def test_ssh_key_comment_ignored(tmp_path, backend):
-    """
-    Test that comments at the end of the key are ignored.
-    """
+    """Trailing comments on the key are ignored when comparing."""
 
     local_key = "ssh-rsa AAAATESTKEY local@machine"
     cloud_key = "ssh-rsa AAAATESTKEY cloud@server"

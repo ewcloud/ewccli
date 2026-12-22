@@ -23,10 +23,6 @@ from ewccli.backends.openstack.backend_ostack import OpenstackBackend
 from ewccli.commands.commons_infra import resolve_machine_ip
 from ewccli.commands.commons_infra import normalize_os_image
 
-# ---------------------------------------------------------------------------
-# Fake image using Pydantic for strict validation
-# ---------------------------------------------------------------------------
-
 
 class FakeImage(BaseModel):
     name: str
@@ -63,12 +59,6 @@ def clean_config(monkeypatch):
     )
 
 
-
-# ---------------------------------------------------------------------------
-# CPU: Rocky-8
-# ---------------------------------------------------------------------------
-
-
 def test_find_latest_rocky8_cpu(finder, conn, monkeypatch):
     now = datetime.now(timezone.utc)
     img_old = FakeImage(
@@ -78,7 +68,6 @@ def test_find_latest_rocky8_cpu(finder, conn, monkeypatch):
 
     conn.compute.images.return_value = [img_old, img_new]
 
-    # Correct target to patch!
     monkeypatch.setattr(
         "ewccli.configuration.EWCCLIConfiguration.EWC_CLI_CPU_IMAGES",
         {"Rocky-8", "Rocky-9", "Ubuntu-22.04", "Ubuntu-24.04"},
@@ -86,11 +75,6 @@ def test_find_latest_rocky8_cpu(finder, conn, monkeypatch):
 
     result = finder(None, conn, "Rocky-8", "EUMETSAT", "ECIS-R1")
     assert result == img_new.name
-
-
-# ---------------------------------------------------------------------------
-# CPU: Ubuntu 22.04
-# ---------------------------------------------------------------------------
 
 
 def test_find_latest_ubuntu_2204_cpu(finder, conn, monkeypatch):
@@ -111,11 +95,6 @@ def test_find_latest_ubuntu_2204_cpu(finder, conn, monkeypatch):
     assert result == img2.name
 
 
-# ---------------------------------------------------------------------------
-# GPU: Rocky
-# ---------------------------------------------------------------------------
-
-
 def test_find_latest_rocky_gpu(finder, conn, monkeypatch):
     now = datetime.now(timezone.utc)
     img1 = FakeImage(
@@ -134,11 +113,6 @@ def test_find_latest_rocky_gpu(finder, conn, monkeypatch):
     assert result == img2.name
 
 
-# ---------------------------------------------------------------------------
-# GPU: Ubuntu
-# ---------------------------------------------------------------------------
-
-
 def test_find_latest_ubuntu_gpu(finder, conn, monkeypatch):
     now = datetime.now(timezone.utc)
     img1 = FakeImage(name="Ubuntu 24.04 NV_GRID_Open", created_at=now - timedelta(days=1))
@@ -146,7 +120,6 @@ def test_find_latest_ubuntu_gpu(finder, conn, monkeypatch):
 
     conn.compute.images.return_value = [img1, img2]
 
-    # Correct GPU mapping shape
     monkeypatch.setattr(
         "ewccli.configuration.EWCCLIConfiguration.EWC_CLI_OS_GPU_IMAGES_SITE_MAP",
         {"EUMETSAT": {"ECIS-R1": "Ubuntu 24.04 NV_GRID_Open"}},
@@ -168,11 +141,6 @@ def test_find_latest_ubuntu_gpu(finder, conn, monkeypatch):
     assert result == img2.name
 
 
-# ---------------------------------------------------------------------------
-# No match
-# ---------------------------------------------------------------------------
-
-
 def test_no_matching_images(finder, conn, monkeypatch):
     conn.compute.images.return_value = [
         FakeImage(name="UnrelatedImage", created_at=datetime.now(timezone.utc))
@@ -186,17 +154,8 @@ def test_no_matching_images(finder, conn, monkeypatch):
     assert finder(None, conn=conn, prefix="Rocky-8", federee="EUMETSAT", region="ECIS-R1") is None
 
 
-# Pydantic models
-
-
 class IPResult(BaseModel):
-    """
-    Pydantic model representing the result of resolving a machine's IPs.
-
-    Attributes:
-        internal_ip_machine (Optional[str]): The internal/private IP of the machine.
-        external_ip_machine (Optional[str]): The external/public IP of the machine.
-    """
+    """Result of resolving a machine's internal and external IPs."""
 
     internal_ip_machine: Optional[str]
     external_ip_machine: Optional[str]
@@ -290,20 +249,6 @@ class IPResult(BaseModel):
     ],
 )
 def test_resolve_machine_ip(federee, server_info, expected_status, expected_result):
-    """
-    Test the resolve_machine_ip function for multiple scenarios.
-
-    Args:
-        federee (str): The federee (EUMETSAT or ECMWF) for which to resolve IPs.
-        server_info (ServerInfo): Server information object with addresses.
-        expected_status (int): Expected status code returned by the function (0 for success, 1 for error).
-        expected_result (Optional[IPResult]): Expected resolved IPs. None for error cases.
-
-    Asserts:
-        - The returned status code matches the expected status.
-        - The resolved internal and external IPs match the expected result if provided.
-        - The result is None in error cases.
-    """
     status, message, result = resolve_machine_ip(
         federee,
         server_info.model_dump(by_alias=True, exclude_none=False),
@@ -315,13 +260,6 @@ def test_resolve_machine_ip(federee, server_info, expected_status, expected_resu
         assert ip_result == expected_result
     else:
         assert result is None
-
-
-# ======================================================================
-# Tests
-# ======================================================================
-
-# ----------------------- CPU Tests -----------------------
 
 
 def test_exact_cpu_match(monkeypatch):
@@ -352,7 +290,6 @@ def test_exact_cpu_match(monkeypatch):
 
 
 def test_normalize_ubuntu_timestamp(monkeypatch):
-    # Patch CPU map
     monkeypatch.setattr(
         ewc_hub_config, "EWC_CLI_CPU_IMAGES", {"EUMETSAT": {"ECIS-R1": "Ubuntu-24.04"}}
     )
@@ -372,9 +309,6 @@ def test_normalize_ubuntu_timestamp(monkeypatch):
     assert exact is False
 
 
-# ----------------------- EUMETSAT GPU -----------------------
-
-
 def test_eumetsat_translate_generic_gpu(monkeypatch):
     monkeypatch.setattr(
         ewc_hub_config,
@@ -385,9 +319,6 @@ def test_eumetsat_translate_generic_gpu(monkeypatch):
     normalized, exact = normalize_os_image("Ubuntu-24.04-GPU", "EUMETSAT", "ECIS-R1")
     assert normalized == "Ubuntu 24.04 NV_GRID_Open"
     assert exact is True
-
-
-# ----------------------- ECMWF GPU -----------------------
 
 
 def test_ecmwf_exact_gpu(monkeypatch):
@@ -414,9 +345,6 @@ def test_ecmwf_timestamp_gpu(monkeypatch):
     )
     assert normalized == "Rocky-9-GPU"
     assert exact is False
-
-
-# ----------------------- Unknown -----------------------
 
 
 def test_unknown_image(monkeypatch):

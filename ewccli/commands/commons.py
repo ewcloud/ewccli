@@ -40,7 +40,6 @@ _LOGGER = get_logger(__name__)
 console = Console()
 
 
-# Global state container
 class CommonBackendContext:
     """CommonBackendContext."""
 
@@ -114,7 +113,6 @@ def openstack_error_hint(error: Exception) -> str:
 
 def default_keypair_name() -> str:
     """Retrieve default keypair name from username."""
-    # Safest way to get Linux username
     username = getpass.getuser()
     return f"{username}-ewccli-keypair"
 
@@ -125,7 +123,6 @@ KEYPAIT_DEFAULT = default_keypair_name()
 
 def default_username() -> str:
     """Retrieve username runnnig the CLI."""
-    # Safest way to get Linux username
     username = getpass.getuser()
     return f"{username}"
 
@@ -152,7 +149,6 @@ def load_hub_items(
         _LOGGER.error("items key is missing or invalid under spec in items.yaml.")
         sys.exit(1)
 
-    # At this point, mypy knows `items` is a dict[str, Any]
     return items
 
 
@@ -246,7 +242,7 @@ def openstack_optional_options(  # noqa: CFQ001
             required=False,
             default=default_keypair_name,  # callable, so evaluated at runtime
             envvar="EWC_CLI_OPENSTACK_KEYPAIR_NAME",
-            show_default=KEYPAIT_DEFAULT,  # <-- override help display
+            show_default=KEYPAIT_DEFAULT,
             type=str,
             help=(
                 "Select a name for the keypair in Openstack. "
@@ -339,24 +335,20 @@ def validate_path(
     if not value:
         return None
     try:
-        # Expand ~ and resolve to absolute path
         path = Path(value).expanduser().resolve(strict=False)
 
-        # Check if parent directory exists or is creatable
         parent = path.parent
         if not parent.exists():
             try:
-                # Try to create it temporarily (then delete)
                 parent.mkdir(parents=True, exist_ok=True)
             except Exception as e:
                 raise click.BadParameter(f"Cannot create directory '{parent}': {e}")
 
-        # Check for invalid characters (especially on Windows)
         invalid_chars = set('<>:"|?*') if os.name == "nt" else set()
         if any(char in invalid_chars for char in str(path)):
             raise click.BadParameter(f"The path '{path}' contains invalid characters.")
 
-        return str(path)  # Return as a Path object
+        return str(path)
 
     except Exception as e:
         raise click.BadParameter(f"Invalid path '{value}': {e}")
@@ -397,7 +389,6 @@ def list_items_table(hub_items: Dict[str, Any]) -> None:
             _LOGGER.warning(f"Filtering {item} as it doesn't contain annotations.")
             continue
 
-        # Filter items not EWCCLI compatible
         if not is_ewccli_compatible(item_v):
             _LOGGER.debug(
                 f"Filtering {item} as this is not compatible with the EWCCLI according to the catalog:"
@@ -672,7 +663,6 @@ def flatten_dict(data: Any, parent: str = "") -> List[Tuple[str, Any]]:
     if isinstance(data, list):
         return _flatten_list(data, parent)
 
-    # Base value
     return [(parent, data)]
 
 
@@ -715,9 +705,6 @@ def describe_object(obj: Dict[str, Any]) -> None:
 
     for section_name, content in extract_sections(obj).items():
         render_section(section_name, content)
-
-
-# DNS methods
 
 
 def build_dns_record_name(

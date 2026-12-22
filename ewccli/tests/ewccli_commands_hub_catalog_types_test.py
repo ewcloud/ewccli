@@ -6,7 +6,7 @@
 # See the LICENSE file for more details
 
 
-"""Tests for parsing catalogue inputSpec type declarations (issue #229)."""
+"""Tests for parsing catalogue inputSpec type declarations."""
 
 from typing import Optional, Union
 
@@ -50,7 +50,7 @@ def test_supported_declarations(type_expr, expected):
 @pytest.mark.parametrize(
     "type_expr",
     [
-        # Dropped from the allowlist: not producible from YAML input, or misleading.
+        # Not producible from YAML input, or misleading.
         "bytes",
         "set",
         "Set[int]",

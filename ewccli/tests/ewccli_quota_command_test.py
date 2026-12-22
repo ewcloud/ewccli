@@ -74,11 +74,6 @@ def mock_quota_table():
         yield mock_table
 
 
-# -------------------------
-# Tests
-# -------------------------
-
-
 def test_quota_help(runner):
     result = runner.invoke(cli, ["quota", "--help"])
 

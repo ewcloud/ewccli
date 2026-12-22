@@ -15,10 +15,8 @@ import rich_click as click
 from ewccli import __title__
 from ewccli.commands.login_command import init_command, init_options
 
-# Multiple backends
 from ewccli.commands.hub.hub_command import ewc_hub_command
 
-# Openstack backend
 from ewccli.commands.infra_command import ewc_infra_command
 from ewccli.commands.quota_command import ewc_quota_command
 
@@ -73,17 +71,7 @@ def init(  # noqa: CFQ002
 
 def get_version() -> str:
     """
-    Return the version of the installed package.
-
-    This function first attempts to retrieve the version number using
-    `importlib.metadata.version()`, which works when the package is installed
-    normally (e.g., via pip). If the package is not installed and a
-    `PackageNotFoundError` is raised, the version is retrieved directly from
-    the package's `__version__` attribute, which supports local development
-    without installation.
-
-    Returns:
-        str: The version string of the package.
+    Return the installed package version, falling back to ``ewccli.__version__``.
     """
     try:
         return version(__title__)  # the name in pyproject.toml / setup.py
@@ -106,7 +94,6 @@ def version_cmd() -> None:
     click.echo(get_version())
 
 
-# Register subcommands
 cli.add_command(ewc_hub_command)
 cli.add_command(ewc_infra_command)
 cli.add_command(ewc_quota_command)

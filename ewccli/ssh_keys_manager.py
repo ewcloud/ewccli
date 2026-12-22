@@ -41,18 +41,9 @@ class SSHKeyManager:
     def __init__(self, repo_path: Path = ewc_hub_config.EWC_CLI_HUB_SSH_REPO_PATH):
         self.repo_path = Path(repo_path)
 
-    # ------------------------------------------------------------------
-    # Decoding
-    # ------------------------------------------------------------------
-
     def load_private_encoded(self, encoded: Optional[str]) -> str:
         """
-        Decode a base64‑encoded private key.
-
-        Raises
-        ------
-        SSHKeyError
-            If the key is missing or invalid.
+        Decode a base64‑encoded private key; raise SSHKeyError if missing or invalid.
         """
         if encoded is None:
             raise SSHKeyError("Missing encoded private key")
@@ -64,12 +55,7 @@ class SSHKeyManager:
 
     def load_public_encoded(self, encoded: Optional[str]) -> str:
         """
-        Decode a base64‑encoded public key.
-
-        Raises
-        ------
-        SSHKeyError
-            If the key is missing or invalid.
+        Decode a base64‑encoded public key; raise SSHKeyError if missing or invalid.
         """
         if encoded is None:
             raise SSHKeyError("Missing encoded public key")
@@ -79,18 +65,9 @@ class SSHKeyManager:
         except Exception as exc:
             raise SSHKeyError(f"Failed to decode public key: {exc}") from exc
 
-    # ------------------------------------------------------------------
-    # Verification
-    # ------------------------------------------------------------------
-
     def verify_private(self, private_key: str) -> None:
         """
-        Verify that a private key is valid.
-
-        Raises
-        ------
-        SSHKeyError
-            If the key is invalid or unsupported.
+        Verify that a private key is valid; raise SSHKeyError otherwise.
         """
         try:
             serialization.load_pem_private_key(
@@ -105,15 +82,7 @@ class SSHKeyManager:
         """
         Check whether a private key corresponds to a given public key.
 
-        Returns
-        -------
-        bool
-            True if the keys match.
-
-        Raises
-        ------
-        SSHKeyError
-            If files are missing or formats are invalid.
+        Raises SSHKeyError if files are missing or formats are invalid.
         """
         private_path = Path(private_path).expanduser()
         public_path = Path(public_path).expanduser()
@@ -152,12 +121,7 @@ class SSHKeyManager:
 
     def keys_exist(self, ssh_public_key_path: Path, ssh_private_key_path: Path) -> None:
         """
-        Ensure that both SSH key files exist.
-
-        Raises
-        ------
-        SSHKeyError
-            If one or both files are missing.
+        Ensure that both SSH key files exist; raise SSHKeyError otherwise.
         """
         public_path = Path(ssh_public_key_path)
         private_path = Path(ssh_private_key_path)
@@ -184,10 +148,6 @@ class SSHKeyManager:
         if missing:
             raise SSHKeyError(missing_msg)
 
-    # ------------------------------------------------------------------
-    # Saving
-    # ------------------------------------------------------------------
-
     def save_key(self, key: str, path: Path) -> None:
         """
         Save a key to disk with secure permissions.
@@ -208,21 +168,16 @@ class SSHKeyManager:
         """
         Save base64‑encoded SSH keys to disk.
 
-        Returns
-        -------
-        (bool, bool)
-            Tuple indicating whether public and private keys were written.
+        Returns whether the (public, private) keys were written.
         """
         public_written = False
         private_written = False
 
-        # PUBLIC
         if ssh_public_encoded:
             public_key = self.load_public_encoded(ssh_public_encoded)
             self.save_key(public_key, ssh_public_key_path)
             public_written = True
 
-        # PRIVATE
         if ssh_private_encoded:
             private_key = self.load_private_encoded(ssh_private_encoded)
             self.verify_private(private_key)
@@ -231,18 +186,9 @@ class SSHKeyManager:
 
         return public_written, private_written
 
-    # ------------------------------------------------------------------
-    # Generation
-    # ------------------------------------------------------------------
-
     def generate_keypair(self, profile_name: str) -> Tuple[Path, Path]:
         """
-        Generate an RSA SSH keypair and save it under the repo path.
-
-        Returns
-        -------
-        (Path, Path)
-            Paths to the private and public key files.
+        Generate an RSA SSH keypair under the repo path; return (private, public) paths.
         """
         self.repo_path.mkdir(parents=True, exist_ok=True)
 

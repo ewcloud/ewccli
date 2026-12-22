@@ -53,11 +53,6 @@ def make_profile_data(
     )
 
 
-# ---------------------------------------------------------------------------
-# Save + Load
-# ---------------------------------------------------------------------------
-
-
 def test_save_and_load_profile(profile_file, ssh_paths):
     store = ProfileStore(path=profile_file)
 
@@ -86,11 +81,6 @@ def test_save_and_load_profile(profile_file, ssh_paths):
     assert loaded.ssh_public_key_path == ssh_paths[1]
 
 
-# ---------------------------------------------------------------------------
-# Duplicate profile
-# ---------------------------------------------------------------------------
-
-
 def test_save_existing_profile_fails(profile_file, ssh_paths):
     store = ProfileStore(path=profile_file)
 
@@ -108,21 +98,11 @@ def test_save_existing_profile_fails(profile_file, ssh_paths):
         store.save(data)
 
 
-# ---------------------------------------------------------------------------
-# Missing profile
-# ---------------------------------------------------------------------------
-
-
 def test_load_missing_profile_raises(profile_file):
     store = ProfileStore(path=profile_file)
 
     with pytest.raises(click.Abort):
         store.load("nonexistent")
-
-
-# ---------------------------------------------------------------------------
-# resolve_name
-# ---------------------------------------------------------------------------
 
 
 def test_resolve_name(profile_file):
@@ -141,11 +121,6 @@ def test_resolve_name(profile_file):
 
     with pytest.raises(click.Abort):
         store.resolve_name(None, "EUMETSAT", None)
-
-
-# ---------------------------------------------------------------------------
-# ProfileData.from_section
-# ---------------------------------------------------------------------------
 
 
 def test_profiledata_from_section_valid(tmp_path):
@@ -170,11 +145,6 @@ def test_profiledata_from_section_valid(tmp_path):
     assert data.token == "tok"
     assert data.application_credential_id == "ID"
     assert data.application_credential_secret == "SECRET"
-
-
-# ---------------------------------------------------------------------------
-# ProfileData.to_section
-# ---------------------------------------------------------------------------
 
 
 def test_profiledata_to_section_roundtrip(ssh_paths):
@@ -203,11 +173,6 @@ def test_profiledata_to_section_roundtrip(ssh_paths):
     assert section["application_credential_secret"] == "SECRET"
 
 
-# ---------------------------------------------------------------------------
-# save_default
-# ---------------------------------------------------------------------------
-
-
 def test_save_default_creates_only_if_missing(profile_file, ssh_paths, monkeypatch):
     monkeypatch.setattr(
         "ewccli.configuration.config.EWC_CLI_DEFAULT_PROFILE_NAME",
@@ -230,11 +195,6 @@ def test_save_default_creates_only_if_missing(profile_file, ssh_paths, monkeypat
     # Second call must NOT overwrite
     store.save_default(data)
     assert store.exists("default")
-
-
-# ---------------------------------------------------------------------------
-# list_profiles
-# ---------------------------------------------------------------------------
 
 
 def test_list_profiles(profile_file, ssh_paths):
@@ -262,11 +222,6 @@ def test_list_profiles(profile_file, ssh_paths):
     assert set(profiles) == {"EUMETSAT-ECIS-R1-A", "ECMWF-CCI1-B"}
 
 
-# ---------------------------------------------------------------------------
-# exists
-# ---------------------------------------------------------------------------
-
-
 def test_exists(profile_file, ssh_paths):
     store = ProfileStore(path=profile_file)
 
@@ -281,11 +236,6 @@ def test_exists(profile_file, ssh_paths):
     assert not store.exists("EUMETSAT-ECIS-R1-TeamX")
     store.save(data)
     assert store.exists("EUMETSAT-ECIS-R1-TeamX")
-
-
-# ---------------------------------------------------------------------------
-# Validation errors
-# ---------------------------------------------------------------------------
 
 
 def test_profiledata_validation_missing_fields():

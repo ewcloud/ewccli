@@ -30,16 +30,7 @@ class DummyResponse:
 
 @pytest.fixture
 def temp_config(monkeypatch, tmp_path):
-    """
-    Fixture to redirect EWC config paths into a temporary directory.
-
-    Args:
-        monkeypatch: pytest fixture to patch module attributes.
-        tmp_path: temporary path provided by pytest.
-
-    Yields:
-        Path: temporary config directory.
-    """
+    """Redirect EWC config paths into a temporary directory."""
     monkeypatch.setattr(ewc_hub_config, "EWC_CLI_BASE_PATH", tmp_path)
     monkeypatch.setattr(
         ewc_hub_config, "EWC_CLI_HUB_ITEMS_PATH", tmp_path / "items.yaml"
@@ -51,9 +42,7 @@ def temp_config(monkeypatch, tmp_path):
 
 
 def test_download_skips_if_file_exists_and_force_false(temp_config, monkeypatch):
-    """
-    Test that `download_items` does not re-download when file exists and force=False.
-    """
+    """`download_items` does not re-download when the file exists and force=False."""
     item_file = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
     item_file.write_text("existing content")
 
@@ -67,9 +56,7 @@ def test_download_skips_if_file_exists_and_force_false(temp_config, monkeypatch)
 
 
 def test_download_redownloads_if_force_true(temp_config, monkeypatch):
-    """
-    Test that `download_items` redownloads when force=True even if file exists.
-    """
+    """`download_items` re-downloads when force=True even if the file exists."""
     item_file = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
     item_file.write_text("old content")
 
@@ -81,9 +68,6 @@ def test_download_redownloads_if_force_true(temp_config, monkeypatch):
 
 
 def test_download_creates_new_file(temp_config, monkeypatch):
-    """
-    Test that `download_items` downloads and creates the file when it does not exist.
-    """
     monkeypatch.setattr(
         "requests.get", lambda *a, **kw: DummyResponse("downloaded data")
     )
@@ -94,9 +78,7 @@ def test_download_creates_new_file(temp_config, monkeypatch):
 
 
 def test_download_handles_timeout(temp_config, monkeypatch, caplog):
-    """
-    Test that `download_items` logs an error when a timeout occurs.
-    """
+    """`download_items` logs an error when a timeout occurs."""
 
     def fake_get(*a, **kw):
         raise requests.Timeout()
@@ -109,9 +91,7 @@ def test_download_handles_timeout(temp_config, monkeypatch, caplog):
 
 
 def test_download_handles_request_exception(temp_config, monkeypatch, caplog):
-    """
-    Test that `download_items` logs an error when a RequestException occurs.
-    """
+    """`download_items` logs an error when a RequestException occurs."""
 
     def fake_get(*a, **kw):
         raise requests.RequestException("connection error")

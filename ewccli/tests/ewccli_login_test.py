@@ -31,7 +31,6 @@ from ewccli.commands.login_command import LoginInput
 from pydantic import ValidationError
 
 
-
 def test_login_input_requires_all_fields():
     """Ensure LoginInput fails fast when required fields are missing."""
 
@@ -69,18 +68,14 @@ def test_login_input_requires_all_fields():
         # Should NOT raise
         LoginInput(**broken)
 
-# -----------------------------
-# Case 1: both keys exist & match
-# -----------------------------
+
 def test_existing_matching_keys(tmp_path, monkeypatch):
     resolved_profile = "testprofile"
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = tmp_path / f"{resolved_profile}_id_rsa"
         pub = tmp_path / f"{resolved_profile}_id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
@@ -96,18 +91,13 @@ def test_existing_matching_keys(tmp_path, monkeypatch):
     assert result_pub == str(pub)
 
 
-# -----------------------------
-# Case 1b: keys exist but mismatch
-# -----------------------------
 def test_existing_mismatching_keys(tmp_path, monkeypatch):
     resolved_profile = "testprofile"
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = tmp_path / f"{resolved_profile}_id_rsa"
         pub = tmp_path / f"{resolved_profile}_id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(pub), "-N", ""],
             check=True,
@@ -121,18 +111,13 @@ def test_existing_mismatching_keys(tmp_path, monkeypatch):
             )
 
 
-# -----------------------------
-# Case 2: both keys missing -> user generates
-# -----------------------------
 def test_missing_keys_generate(tmp_path, monkeypatch):
     resolved_profile = "testprofile"
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = tmp_path / f"{resolved_profile}_id_rsa"
         pub = tmp_path / f"{resolved_profile}_id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
@@ -148,9 +133,6 @@ def test_missing_keys_generate(tmp_path, monkeypatch):
     assert Path(result_pub).exists()
 
 
-# -----------------------------
-# Case 2b: both missing but user refuses generation
-# -----------------------------
 def test_missing_keys_user_declines(tmp_path, monkeypatch):
     priv = tmp_path / "id_rsa"
     pub = tmp_path / "id_rsa.pub"
@@ -168,9 +150,6 @@ def test_missing_keys_user_declines(tmp_path, monkeypatch):
         )
 
 
-# -----------------------------
-# Case 3: only one key exists
-# -----------------------------
 def test_only_private_key_exists(tmp_path):
     priv = tmp_path / "id_rsa"
     pub = tmp_path / "id_rsa.pub"
@@ -202,12 +181,10 @@ def test_only_public_key_exists(tmp_path):
 def test_validate_region_valid_eumetsat():
     runner = CliRunner()
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
@@ -251,7 +228,6 @@ def test_validate_region_valid_eumetsat():
 
 
 def test_init_command_converts_path_objects_to_strings_without_prompt(tmp_path):
-    # --- Generate a REAL RSA keypair in Python ---
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     private_bytes = private_key.private_bytes(
@@ -266,14 +242,12 @@ def test_init_command_converts_path_objects_to_strings_without_prompt(tmp_path):
         format=serialization.PublicFormat.OpenSSH,
     )
 
-    # --- Write valid keys to tmp_path ---
     fake_priv = tmp_path / "id_rsa"
     fake_pub = tmp_path / "id_rsa.pub"
 
     fake_priv.write_bytes(private_bytes)
     fake_pub.write_bytes(public_bytes)
 
-    # --- Inputs ---
     federee = Federee.EUMETSAT.value
     region = Region.R1.value
     tenant_name = "dummy-tenant"
@@ -289,10 +263,9 @@ def test_init_command_converts_path_objects_to_strings_without_prompt(tmp_path):
         profile=None,
     )
 
-    # --- Direct call: no CLI runner, no stdin, no ssh-keygen ---
+    # Called directly: no CLI runner, stdin or ssh-keygen.
     init_command(data=login_data)
 
-    # --- Resolve profile name ---
     profile = ProfileStore()
     resolved_profile = profile.resolve_name(
         federee=federee, region=region, tenant_name=tenant_name
@@ -304,14 +277,12 @@ def test_init_command_converts_path_objects_to_strings_without_prompt(tmp_path):
     saved_priv = cfg.get(resolved_profile, "ssh_private_key_path")
     saved_pub = cfg.get(resolved_profile, "ssh_public_key_path")
 
-    # --- Assertions: conversion to string ---
     assert isinstance(saved_priv, str)
     assert isinstance(saved_pub, str)
 
     assert saved_priv.endswith("id_rsa")
     assert saved_pub.endswith("id_rsa.pub")
 
-    # --- Cleanup ---
     profile.delete(name=resolved_profile)
 
 
@@ -322,18 +293,15 @@ def test_cloud_name_matches_and_credentials_loaded(mocker):
         "ewccli.commands.login_command.openstack_config_available", return_value=True
     )
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
         )
 
-        # Clouds.yaml template
         clouds_yaml = Path(tmpdir) / "test-clouds.yaml"
         clouds_yaml.write_text(
             """
@@ -388,6 +356,7 @@ clouds:
         print(result.exception)
 
     assert result.exit_code == 0
+
 
 def test_validate_tenant_name_valid():
     assert validate_tenant_name(None, None, "my-new-tenancy") == "my-new-tenancy"

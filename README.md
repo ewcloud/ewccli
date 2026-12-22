@@ -49,19 +49,11 @@
         <li><a href="#examples">Examples</a></li>
       </ul>
     </li>
-    <li><a href="#external-ip-override-fix-issue-220">External IP override fix (issue 220)</a></li>
     <li><a href="#test-items-unreleased-or-from-private-sources">Test Items unreleased or from private sources</a>
       <ul>
         <li><a href="#preparing-a-test">Preparing a test</a></li>
+        <li><a href="#item-input-types">Item input types</a></li>
         <li><a href="#running-a-test">Running a test</a></li>
-      </ul>
-    </li>
-    <li><a href="#backends">Backends</a>
-      <ul>
-        <li><a href="#openstack">Openstack</a></li>
-        <li><a href="#ansible">Ansible</a></li>
-        <li><a href="#terraform">Terraform</a></li>
-        <li><a href="#kubernetes">Kubernetes</a></li>
       </ul>
     </li>
     <li><a href="#sw-bill-of-materials-sbom">SW Bill of Materials</a>
@@ -79,7 +71,6 @@
       </ul>
     <li><a href="#code-unittesting">Code Unittesting</a></li>
     <li><a href="#coverage-reporting">Coverage Reporting</a></li>
-    <li><a href="#documenting">Documenting</a></li>
     <li><a href="#releasing-to-package-registries">Releasing to Package Registries</a></li>
     <li><a href="#copyright-and-license">Copyright and License</a></li>
     <li><a href="#authors">Authors</a></li>
@@ -273,7 +264,7 @@ useful in CI jobs and scripts.
 | `--item-inputs`, `-iu` | `EWC_CLI_ITEM_INPUTS` | `hub deploy` | Supplies item inputs as `key=value`; can be repeated. Lists/dicts use YAML syntax. Inputs the item declares as `str` are taken literally (e.g. `8080` or `no` stay strings). |
 | `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
 | `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
-| `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
+| `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog. |
 | `--networks`, `-n` | `EWC_CLI_OPENSTACK_NETWORKS` | `hub deploy`, `infra create` | Selects OpenStack networks. |
 | `--security-groups`, `-sg` | `EWC_CLI_OPENSTACK_SECURITY_GROUPS` | `hub deploy`, `infra create` | Overrides the catalog `values.osSecurityGroups`. |
 | `--keypair-name`, `-kp` | `EWC_CLI_OPENSTACK_KEYPAIR_NAME` | `hub deploy`, `infra create` | Selects the OpenStack keypair (default: `<user>-ewccli-keypair`). |
@@ -299,24 +290,9 @@ For `hub deploy`, settings are resolved in this order, highest priority first:
 4. EWC CLI built-in defaults (for example, a 50 GB root volume and the
    `<user>-ewccli-keypair` keypair).
 
-What this means in practice:
-
-- Either `--external-ip` or `--no-external-ip` always overrides
-  `ewccli.externalIP` in the catalog. If you pass neither, the catalog value
-  is used; if the catalog does not define the key, no public IP is requested.
-- `--flavour-name`, `--image-name` and `--security-groups` override the
-  corresponding `values.osFlavorName`, `values.osImageName` and
-  `values.osSecurityGroups` catalog values. A warning panel is shown when
-  your choice differs from the flavour, security groups or external IP
-  recommended by the item.
-- Values supplied with `--item-inputs` override the defaults declared in
-  `values.inputSpec`. Inputs without a default must be supplied by the user.
-- For `infra create` there is no catalog, so an unspecified external IP flag
-  means no public IP.
-- Credentials follow the separate rules described in
-  [Login to prepare the environment](#login-to-prepare-the-environment):
-  `OS_APPLICATION_CREDENTIAL_*` variables and `clouds.yaml` can take
-  precedence over values given to `ewc login`.
+A warning panel is shown when your choice differs from the flavour, security
+groups or external IP recommended by the item. Credentials follow the separate
+rules described in [Login to prepare the environment](#login-to-prepare-the-environment).
 
 ### Examples
 
@@ -327,8 +303,7 @@ ewc hub deploy ecmwf-data-flavour
 ewc hub deploy ecmwf-data-flavour --profile my-profile --server-name TOTO
 ```
 
-Override the catalog recommendation for the public IP (this is the behavior
-fixed on the `fix-floating-ip` branch):
+Override the catalog recommendation for the public IP:
 
 ```bash
 # The catalog may say externalIP: false; this still requests a floating IP
@@ -379,33 +354,6 @@ ewc infra --profile my-profile create my-vm --external-ip
 ewc infra create private-vm --no-external-ip
 ```
 
-## External IP override fix (issue 220)
-
-[Issue #220](https://github.com/ewcloud/ewccli/issues/220) reported that
-`ewc hub deploy ... --external-ip` was silently ignored when an item defined
-`ewccli.externalIP: false` (for example `ecmwf-data-flavour`), and that there
-was no way to turn off a catalog-requested public IP from the command line.
-In versions 0.9.3 and 0.10.0 the catalog value was applied after the CLI
-value, so the catalog always won — including over `EWC_CLI_EXTERNAL_IP`.
-
-The current `fix-floating-ip` branch fixes this by resolving the flag first
-and falling back to the catalog only when the user did not pass a flag:
-
-- `--external-ip` (or `EWC_CLI_EXTERNAL_IP=true`) now enables a floating IP
-  even when the catalog says `externalIP: false`.
-- `--no-external-ip` (or `EWC_CLI_EXTERNAL_IP=false`) now disables it even
-  when the catalog says `externalIP: true`.
-- If neither form is given, the catalog value is still honoured; items
-  without `ewccli.externalIP` remain private by default.
-- A warning panel is printed when your explicit choice differs from the item
-  recommendation.
-- `ewc infra create` is unaffected: omitting the flag means no external IP.
-
-This fix is implemented in this checkout on branch `fix-floating-ip`
-(commit `9153140`). It is **not** part of the 0.10.0 release; it becomes
-available in a released version once the branch is merged and released. To
-get the corrected behavior before then, use this branch.
-
 ## Test Items unreleased or from private sources
 
 If you would like to test the deployment of:
@@ -428,7 +376,7 @@ Create a local catalogue file, named `./custom_catalog.yaml`, with the complete 
 ![Item Metadata Excerpt, published on GitHub](https://raw.githubusercontent.com/ewcloud/ewccli/main/images/item-metadata-excerpt.png)
 
 Attributes of particular interest during Item development and testing include:
-- `ewccli.externalIP` requests a public floating IP address for the target VM. Passing `--external-ip` or `--no-external-ip` on the command line overrides this catalog value; see [Command-line flags and override precedence](#command-line-flags-and-override-precedence) and [issue #220](#external-ip-override-fix-issue-220).
+- `ewccli.externalIP` requests a public floating IP address for the target VM. Passing `--external-ip` or `--no-external-ip` on the command line overrides this catalog value; see [Command-line flags and override precedence](#command-line-flags-and-override-precedence).
 - `sources`, which can be:
     - Public GIT repository URI
     - Absolute path to a local directory with the Item. The path needs to point to an existing non-empty directory
@@ -443,11 +391,7 @@ Attributes of particular interest during Item development and testing include:
 
 
 ### Item input types
-The `type` of each `values.inputSpec` entry declares what values the input accepts. The EWCCLI checks every input value against it (user-provided values and catalogue defaults alike) before deploying.
-
-The `type` of each `values.outputSpec` entry follows the same rules. The EWCCLI does not use outputs yet, but `ewc hub deploy` still rejects an Item whose `outputSpec` declares an unsupported type, lacks a `type` or `name`, or repeats a `name`.
-
-Type declarations are parsed, never executed, and only the following are supported:
+The `type` of each `values.inputSpec` and `values.outputSpec` entry declares what values it accepts. Every entry needs a unique `name` and a `type`, and only the following types are supported:
 
 | Declaration | Accepts |
 |-------------|---------|
@@ -459,14 +403,7 @@ Type declarations are parsed, never executed, and only the following are support
 
 `T` can be any supported declaration, e.g. `Optional[List[str]]` or `Dict[str, List[int]]`. Dictionary keys must be `str`. Declarations are limited to 200 characters.
 
-Values are checked in pydantic's lax mode, so a value that converts to the declared type without loss is accepted: `"5"`, `5.0` or `true` for `int`, `"1.5"` or `3` for `float`, `"yes"`, `"off"` or `1` for `bool`, and `["1"]` for `List[int]`. The value is passed to the playbook as given, not converted, so playbooks should not rely on the exact type. Values given in `--item-inputs` are read as YAML, so `replicas=5` is already the integer `5`.
-
-Anything else is a catalogue error. This includes `Any` (every input must have a concrete type), bare `List` or `Dict` without type parameters, lowercase generics such as `list`, `dict`, `list[T]` or `dict[str, T]`, the `T1 | T2` union syntax (use `Union[T1, T2]` or `Optional[T]`), and other constructs such as `Tuple`, `Set`, `bytes`, `Literal`, `typing.List` or a misspelt name. An unsupported type is never treated as `Any`: `ewc hub deploy` stops before cloning the Item or creating any resource, and names the Item and the offending input or output.
-
-The following are catalogue errors too:
-- an entry without a `type`;
-- two entries with the same `name`;
-- an input `name` that the EWCCLI cannot validate: one starting with `_`, or one that pydantic refuses as a field name, such as `model_config` or `model_dump`.
+Anything else (e.g. `Any`, bare `List`/`Dict`, lowercase `list[T]`, or `T1 | T2`) is a catalogue error, and `ewc hub deploy` stops before creating any resource. Values that convert to the declared type without loss (e.g. `"5"` for `int`) are accepted, but are passed to the playbook as given.
 
 ### Running a test
 Once metadata is correct and complete, execute `list`, `show` or `deploy` commands as needed. Note that `--path-to-catalog` is a `hub` group option, so it goes before the subcommand, and `show`/`deploy` require the item name:
@@ -484,26 +421,6 @@ ewc hub --path-to-catalog ./custom_catalog.yaml deploy my-item \
   --external-ip \
   --item-inputs key1=value1
 ```
-
-## Backends
-
-This section described the backends used and which commands are backed by those backends.
-
-### Openstack
-
-Used by infra and hub subcommands.
-
-### Ansible
-
-Used by hub subcommand.
-
-### Terraform
-
-Used by hub subcommand. (COMING SOON)
-
-### Kubernetes
-
-Used by dns, s3, k8s subcommmands. (COMING SOON)
 
 ## SW Bill of Materials (SBoM)
 
@@ -628,13 +545,6 @@ Generate unittest coverage reports in standard formats by executing:
 
 ```bash
 coverage run --module pytest --no-header --verbose -ra --junitxml=coverage.xml --html=coverage.html
-```
-
-## Documenting
-Generate documentation from source code docstrings:
-
-```bash
-sphinx-build -b html docs/source/ Documentation/
 ```
 
 ## Releasing to Package Registries

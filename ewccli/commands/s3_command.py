@@ -77,7 +77,6 @@ def delete(ctx, bucket_name: str):
     Example:
          ewc S3 bucket delete BUCKET_NAME
     """
-    # Add your backend logic here
     namespace = ctx.cli_config["tenant_name"]
     ctx.k8s_backend.delete_custom_resource(
         group=BucketGVR.group,
@@ -174,7 +173,6 @@ ewc s3 bucket create \
     if dry_run:
         click.echo(yaml.safe_dump(crd_config, sort_keys=False))
     else:
-        # Add your backend logic here
         ctx.k8s_backend.create_custom_resource(
             group=BucketGVR.group,
             version=BucketGVR.version,

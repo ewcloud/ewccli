@@ -56,9 +56,9 @@ def run_command_from_host(
         result = subprocess.run(
             command,
             capture_output=True,
-            text=True,  # The output is decoded to a string
+            text=True,
             shell=False,
-            check=True,  # raise CalledProcessError if non-zero exit code
+            check=True,
             cwd=cwd,
             env=env,
         )
@@ -80,14 +80,11 @@ def run_command_from_host(
 
 def download_items(force: bool = False) -> None:
     """Download items for the community hub."""
-    # URL of the YAML file
     url = ewc_hub_config.EWC_CLI_HUB_ITEMS_URL
 
-    # Path to ~/.ewccli
     config_dir = ewc_hub_config.EWC_CLI_BASE_PATH
     config_dir.mkdir(parents=True, exist_ok=True)
 
-    # Destination file
     item_file = ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
 
     if item_file.exists() and not force:
@@ -99,9 +96,7 @@ def download_items(force: bool = False) -> None:
             f"✅ Items file already exist at {item_file}. Force enabled, redownloading it."
         )
 
-    # Download the file
     try:
-        # Add a timeout (e.g., 10 seconds)
         response = requests.get(url, timeout=10)
         response.raise_for_status()
         item_file.write_text(response.text)

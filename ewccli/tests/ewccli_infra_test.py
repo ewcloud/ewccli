@@ -18,18 +18,9 @@ from ewccli.backends.openstack.backend_ostack import OpenstackBackend
 from ewccli.commands.infra_command import pre_delete_server
 
 
-
-# -----------------------------
-# CLI runner
-# -----------------------------
 @pytest.fixture
 def runner():
     return CliRunner()
-
-
-# -------------------------
-# Fixtures
-# -------------------------
 
 
 @pytest.fixture
@@ -53,11 +44,6 @@ class FakeServer(SimpleNamespace):
 
 def make_server(**kwargs):
     return FakeServer(**kwargs)
-
-
-# -------------------------
-# Tests
-# -------------------------
 
 
 def test_basic_server(conn, backend):

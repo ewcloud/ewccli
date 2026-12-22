@@ -44,8 +44,7 @@ def test_runner_preserves_argument_boundaries(tmp_path, monkeypatch, inputs):
     thread = SimpleNamespace(join=Mock())
 
     def run_async(**kwargs):
-        # Exercise the installed, pinned Runner parser without starting Ansible
-        # or making an SSH connection.
+        # Use the real Runner parser without starting Ansible or SSH.
         config = RunnerConfig(private_data_dir=kwargs["private_data_dir"])
         config.prepare_command()
         assert config.command == expected

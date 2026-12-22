@@ -56,18 +56,7 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
     """
     Retrieve the value of a HUB_ENV_VARIABLES_MAP variable for a given federee.
 
-    If the value is a string or list defined in HUB_ENV_VARIABLES_MAP, return it directly.
-    If the value must be determined dynamically from the OpenStack client, query it.
-
-    Args:
-        hub_item_env_variables_map
-        openstack_api: An authenticated OpenStack SDK client.
-        federee (str): The federee key (e.g., Federee.ECMWF.value, Federee.EUMETSAT.value).
-        tenant_name (str): tenant_name from config file created with ewc login.
-        variable_name (str): The variable name to retrieve from HUB_ENV_VARIABLES_MAP.
-
-    Returns:
-        Any: The resolved value (string, list, etc.).
+    Some values are resolved dynamically through the OpenStack client.
 
     Raises:
         KeyError: If the variable or federee entry does not exist.
@@ -76,7 +65,6 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
     os_network_name = "private"
     os_subnetwork_name = "private-subnet"
 
-    # --- Handle dynamic lookups ---
     if variable_name == "os_network_name" and federee == Federee.ECMWF.value:
         if openstack_api:
             networks = list(openstack_api.network.networks())
@@ -113,28 +101,18 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
             federee: dns_domain,
         }
 
-    # If not dynamic, return directly
     return hub_item_env_variables_map[variable_name][federee]
 
 
 def check_github_repo_accessible(source: str) -> bool:
     """
-    Check if a GitHub repository exists and is publicly accessible.
-
-    Args:
-        source (str): The full URL of the GitHub repository.
-
-    Returns:
-        bool: True if the repository is accessible, False otherwise.
+    Check if a GitHub repository (full URL) exists and is publicly accessible.
     """
-    # Remove trailing .git if present
     if source.endswith(".git"):
         source = source[:-4]
 
-    # Normalize trailing slash
     source = source.rstrip("/")
 
-    # Build API URL
     api_url = source.replace("https://github.com/", "https://api.github.com/repos/")
 
     try:
@@ -227,9 +205,8 @@ def _checkout_ref(
 def _is_safe_git_ref(ref: Optional[str]) -> bool:
     """Check that a catalogue ref cannot be misread by Git.
 
-    A leading dash would make Git parse the ref as a command-line option, and
-    a NUL byte cannot be passed as a process argument. A missing ref is safe,
-    since nothing is checked out in that case.
+    Rejects a leading dash (parsed as an option) and NUL bytes; a missing ref
+    is safe since nothing is checked out.
 
     :param ref: Git ref (tag, branch or commit) taken from the catalogue.
     :returns: True if the ref is missing or can be safely passed to Git.
@@ -260,9 +237,6 @@ def git_clone_item(
         different users deploying the same item version run the same code.
     :returns: Tuple of (return code, message).
     """
-    ########################################################################
-    # Prepare input for items
-    ########################################################################
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
@@ -270,20 +244,13 @@ def git_clone_item(
         return 1, "Invalid Git ref: expected a tag, branch or commit."
 
     _LOGGER.info("Git clone item...")
-    ########################################################################
-    # Git clone item to the correct path
-    ########################################################################
 
-    # Define the directory path for outputs
     dir_path = Path(command_path)
-
-    # Create the directory if it doesn't exist
     dir_path.mkdir(parents=True, exist_ok=True)
 
     repo_path = Path(f"{command_path}/{repo_name}")
 
     if force and repo_path.exists():
-        # Delete the folder and all its contents
         shutil.rmtree(repo_path)
 
     if not check_github_repo_accessible(source):
@@ -320,19 +287,8 @@ def wait_for_ssh_ready(
     """
     Wait until sshd on a newly provisioned VM starts accepting connections.
 
-    Newly provisioned VMs may need some time after boot before sshd takes in
-    traffic. Poll the SSH port silently instead of letting Ansible fail loudly
-    with alarming UNREACHABLE errors on the first attempts.
-
-    Args:
-        ip_machine: IP address of the machine to probe.
-        port: SSH port to probe.
-        timeout_seconds: Business-defined SSH connection timeout.
-        poll_interval_seconds: Delay between two probes.
-
-    Returns:
-        bool: True when the SSH port accepts connections, False on timeout
-        or when no IP address is available.
+    Polls silently so Ansible does not report UNREACHABLE on early attempts.
+    Returns False on timeout or when no IP address is available.
     """
     if not ip_machine:
         return False
@@ -376,7 +332,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     ]
 
     max_attempts = 5
-    delay_seconds = 10  # wait between attempts
+    delay_seconds = 10
 
     for attempt in range(1, max_attempts + 1):
         _LOGGER.info(f"Running attempt {attempt}/{max_attempts}...")
@@ -400,7 +356,6 @@ def _run_ansible_attempts(  # noqa: CFQ002
         )
 
         if return_code == 0:
-            # Success
             _LOGGER.info(f"Attempt {attempt}/{max_attempts} succeeded.")
             return 0
 
@@ -432,12 +387,10 @@ def run_ansible_item(  # noqa: CFQ002
     if dry_run:
         return 0
 
-    # Install roles
     ansible_backend.install_ansible_roles(
         requirements_path=requirements_file_path, dry_run=dry_run
     )
 
-    # Create inventory file
     if not ip_machine:
         machine_ips = [""]
     else:
@@ -467,8 +420,8 @@ def run_ansible_item(  # noqa: CFQ002
 
     env = {
         # "ANSIBLE_PRIVATE_KEY_FILE": ssh_private_key_path,
-        "ANSIBLE_HOST_KEY_CHECKING": "False",  # Optional, disables host key prompt,
-        "ANSIBLE_PORT": "2222",  # <- Set SSH port globally
+        "ANSIBLE_HOST_KEY_CHECKING": "False",
+        "ANSIBLE_PORT": "2222",
         "ANSIBLE_PYTHON_INTERPRETER": "/usr/bin/python3",
         # "ANSIBLE_SSH_ARGS": "-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no",
     }
@@ -481,10 +434,7 @@ def run_ansible_item(  # noqa: CFQ002
     else:
         extra_vars = ""
 
-    # A freshly provisioned VM may need some time before sshd starts taking in
-    # traffic. Wait for it silently instead of letting Ansible fail loudly on
-    # the first attempts. An error is raised only when the business-defined
-    # SSH connection timeout is reached.
+    # Wait silently for sshd so Ansible does not fail loudly on a freshly provisioned VM.
     if ip_machine and not wait_for_ssh_ready(ip_machine):
         _LOGGER.error(
             f"❌ Could not reach {ip_machine}:{ewc_hub_config.SSH_PORT} within"

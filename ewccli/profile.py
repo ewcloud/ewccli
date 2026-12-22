@@ -24,11 +24,6 @@ from ewccli.logger import get_logger
 _LOGGER = get_logger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Pydantic Profile Model
-# ---------------------------------------------------------------------------
-
-
 class ProfileData(BaseModel):  # type: ignore[misc]
     """
     Structured profile data validated by Pydantic.
@@ -46,10 +41,6 @@ class ProfileData(BaseModel):  # type: ignore[misc]
     application_credential_secret: Optional[str] = None
 
     model_config = ConfigDict(validate_by_name=True)
-
-    # ------------------------------------------------------------------
-    # Conversion helpers
-    # ------------------------------------------------------------------
 
     @classmethod
     def from_section(cls, name: str, section: SectionProxy) -> "ProfileData":
@@ -95,26 +86,15 @@ class ProfileData(BaseModel):  # type: ignore[misc]
         return data
 
 
-# ---------------------------------------------------------------------------
-# Profile Store
-# ---------------------------------------------------------------------------
-
-
 class ProfileStore:
     """
     Manage reading/writing EWC CLI profiles from the profiles file.
     """
 
     def __init__(self, path: Optional[Path] = None):
-        # Resolve the default at call time (not import time) so the path can
-        # be redirected at runtime, e.g. by tests pointing the configuration
-        # at a temporary directory.
+        # Resolved at call time, not import time, so tests can redirect the path.
         self.path = path if path is not None else ewc_hub_config.EWC_CLI_PROFILES_PATH
         self.cfg = self._load_or_init()
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
 
     def _load_or_init(self) -> ConfigParser:
         """
@@ -132,10 +112,6 @@ class ProfileStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "w") as f:
             self.cfg.write(f)
-
-    # ------------------------------------------------------------------
-    # Public methods
-    # ------------------------------------------------------------------
 
     def list_profiles(self) -> list[str]:
         """Return all profile names."""
@@ -158,7 +134,6 @@ class ProfileStore:
         if profile:
             return profile
 
-        # Validate required components
         if not federee or not region or not tenant_name:
             click.secho(
                 "❌ Either 'profile' must be provided or all of 'federee', 'region', and 'tenant_name'.",
@@ -167,12 +142,7 @@ class ProfileStore:
             )
             raise click.Abort()
 
-        # Auto-generate profile name
         return f"{federee.lower()}-{region.lower()}-{tenant_name.lower()}"
-
-    # ------------------------------------------------------------------
-    # Load
-    # ------------------------------------------------------------------
 
     def load(self, name: str) -> ProfileData:
         """
@@ -196,10 +166,6 @@ class ProfileStore:
 
         raise click.Abort()
 
-    # ------------------------------------------------------------------
-    # Save
-    # ------------------------------------------------------------------
-
     def save(self, data: ProfileData) -> None:
         """
         Save a validated profile. Fails if the profile already exists.
@@ -220,38 +186,21 @@ class ProfileStore:
         self.cfg[name] = data.to_section()
         self._save()
 
-    # ------------------------------------------------------------------
-    # Save default profile
-    # ------------------------------------------------------------------
-
     def save_default(self, data: ProfileData) -> None:
         """
-        Save the default login profile only if it does not exist.
+        Save the default login profile, overwriting any existing one.
         """
         default_name = ewc_hub_config.EWC_CLI_DEFAULT_PROFILE_NAME
 
         self.cfg[default_name] = data.to_section()
         self._save()
 
-    # ------------------------------------------------------------------
-    # Delete
-    # ------------------------------------------------------------------
-
     def delete(self, name: str) -> None:  # noqa: CCR001
         """
         Delete a profile from the profiles file.
 
-        Parameters
-        ----------
-        name : str
-            Name of the profile to delete.
-
-        Raises
-        ------
-        click.Abort
-            If the profile does not exist or the profiles file is missing/empty.
+        Raises click.Abort if the profile or the profiles file does not exist.
         """
-        # Case 1: file missing or empty
         if not self.path.exists() or not self.cfg.sections():
             click.secho("❌ No profiles found.", fg="red", bold=True)
             click.secho(f"Searched in: {self.path}", fg="cyan")
@@ -261,7 +210,6 @@ class ProfileStore:
             )
             raise click.Abort()
 
-        # Case 2: profile not found
         if name not in self.list_profiles():
             click.secho(f"❌ Profile '{name}' not found.", fg="red", bold=True)
             click.secho(f"Searched in: {self.path}", fg="cyan")
@@ -274,7 +222,6 @@ class ProfileStore:
 
             raise click.Abort()
 
-        # Delete the profile
         self.cfg.remove_section(name)
         self._save()
 

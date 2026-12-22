@@ -75,18 +75,13 @@ def ewc_hub_command(  # noqa: CCR001
     path_to_catalog: Path | None,
 ) -> None:
     """EWC Community Hub commands group."""
-    # Refresh the catalogue on every hub invocation (any subcommand) so
-    # newly indexed item versions are always visible. Previously the
-    # download was skipped when the file existed, and `list --force`
-    # re-downloaded only AFTER ctx.obj["items"] had been loaded, so a
-    # forced run showed stale versions and only the next run picked them up.
+    # Refresh on every invocation so newly indexed item versions are always visible.
     is_default_catalog = path_to_catalog is None or Path(path_to_catalog) == (
         ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH
     )
     if is_default_catalog:
         download_items(force=True)
 
-    # Create the dict if not existing
     ctx.ensure_object(dict)
 
     if path_to_catalog:
@@ -95,7 +90,6 @@ def ewc_hub_command(  # noqa: CCR001
                 f"Catalog file doesn't exist at this path: {path_to_catalog}"
             )
 
-        # Check directory:
         if path_to_catalog.is_dir():
             raise click.ClickException(
                 f"Catalog path must be a file not a directory: {path_to_catalog}"
@@ -106,7 +100,6 @@ def ewc_hub_command(  # noqa: CCR001
     else:
         items = load_hub_items()
 
-    # Store the option to make it available to all subcommands
     ctx.obj["items"] = items
     ctx.obj["path_to_catalog"] = path_to_catalog
 
@@ -120,25 +113,19 @@ def categorize_item_inputs(  # noqa CCR001
     default_inputs: List[Dict[str, str]] = []
     required_inputs: List[Dict[str, str]] = []
 
-    # if no inputs exist for the item, no inputs are requested from the user
     if not item_info_input_spec:
         return required_inputs, default_inputs
 
     for item_input in item_info_input_spec:
-        # If there is a default, the item is part of the default inputs -> not required by the user
         if "default" in item_input:
-            # default value exists
             default_inputs.append(item_input)
 
-        # If the item input has no default, it should be mandatory, but if the variable is known by the ewccli,
-        # because it's related to the infrastructure or it's very specific to EWC,
-        #  then the default will be applied by the EWCCLI
+        # Inputs known to the EWCCLI (infrastructure or EWC specific) get their default from the EWCCLI.
         # TODO: Change once we have the new variable specific to ewccli default parameters
         # (e.g. tenant_name, network_name)
         elif item_input.get("name", "") in HUB_ENV_VARIABLES_MAP:
             default_inputs.append(item_input)
         else:
-            # In other case, the input is mandatory and it needs to be provided by the user.
             required_inputs.append(item_input)
 
     return required_inputs, default_inputs
@@ -157,10 +144,8 @@ def check_missing_required_inputs(
     if not required_item_inputs:
         return []
 
-    # Extract required keys from the required_item_inputs definitions
     required_keys = [item_input.get("name") for item_input in required_item_inputs]
 
-    # Determine which required keys are missing from user inputs
     missing_keys = [
         key for key in required_keys if not parsed_inputs or key not in parsed_inputs
     ]
@@ -202,19 +187,8 @@ def validate_item_input_types(
     """
     Validate parsed_inputs against the types declared in the catalogue, using Pydantic.
 
-    schema example:
-    [
-        {"name": "foo", "type": "str"},
-        {"name": "bar", "type": "List[int]"},
-        {"name": "baz", "type": "Optional[str]"},
-        {"name": "qux", "type": "Union[str, int]"},
-    ]
-
-    Returns:
-        "" if all inputs are valid, otherwise a string describing invalid inputs.
-
-    Raises:
-        CatalogTypeError: if the schema itself is invalid, e.g. declares an unsupported type.
+    Returns "" if all inputs are valid, otherwise a description of invalid inputs.
+    Raises CatalogTypeError if the input spec itself is invalid.
     """
     if not item_info_input_spec or not parsed_inputs:
         return ""
@@ -293,13 +267,8 @@ class KeyValueType(click.ParamType):  # type: ignore[misc]
     def split_envvar_value(self, rv: str) -> List[str]:
         """Split an EWC_CLI_ITEM_INPUTS value into key=value chunks.
 
-        Click's default splits on whitespace only, which breaks the
-        documented list syntax (``names="['a', 'b']"``) because the list
-        itself contains spaces: the chunk ``'b']`` then fails the
-        key=value check. This splitter honours both separators (whitespace
-        and commas) but only at the top level: commas and spaces inside
-        brackets ``[...]``/``{...}``/``(...)`` or inside quotes are kept
-        as part of the same chunk, so YAML list/dict literals survive.
+        Splits on top-level whitespace and commas only, so bracketed or quoted
+        YAML literals (e.g. ``names="['a', 'b']"``) stay in one chunk.
         """
         return [chunk for chunk in _split_top_level_chunks(rv) if chunk]
 
@@ -343,7 +312,7 @@ def _decode_item_inputs(
         try:
             parsed_value: Any = yaml.safe_load(raw_value)
         except Exception:
-            parsed_value = raw_value  # fallback to string
+            parsed_value = raw_value
         if key in str_inputs and not isinstance(parsed_value, str):
             parsed_value = raw_value
         decoded[key] = parsed_value
@@ -386,7 +355,6 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
     obj: Dict[str, Any] = ctx.obj or {}
     hub_items: Dict[str, Any] = obj.get("items", {})
 
-    # Item does not exist
     if value not in hub_items:
         list_items_table(hub_items=hub_items)
         raise ClickException(
@@ -395,7 +363,6 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
 
     item_info = hub_items[value]
 
-    # Item exists but is not annotated as EWCCLI-compatible
     if not is_ewccli_compatible(item_info):
         list_items_table(hub_items=hub_items)
         raise ClickException(
@@ -405,7 +372,6 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
             "Please select an item from the list above."
         )
 
-    # Item exists but is not deployable
     if not verify_item_is_deployable(item_info):
         raise ClickException(f"❌ Item {value} is not deployable. Exiting.")
 
@@ -489,7 +455,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     if profile:
         cli_profile = store.load(name=profile)
     else:
-        # Use default profile if exists
         cli_profile = store.load(name=ewc_hub_config.EWC_CLI_DEFAULT_PROFILE_NAME)
 
     _LOGGER.info(f"Using `{cli_profile.profile}` profile.")
@@ -515,36 +480,25 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         dry_run=dry_run,
     )
 
-    # Take item information
     _LOGGER.info(f"The item will be deployed on {federee} ({region}) side of the EWC.")
 
-    #################################################################################
-    # Retrieve item and item info
-    #################################################################################
     item = os.getenv("EWC_CLI_HUB_ITEM") or item
     console.print(f"You selected {item} item from the EWC Community Hub.")
 
     item_info = ctx.obj["items"][item]
 
-    # Retrieve item inputs of the selected item from the catalogue
     item_info_values = item_info.get(HubItemCLIKeys.VALUES.value, {})
     item_info_ewccli = item_info.get(HubItemCLIKeys.EWCCLI.value, {})
     item_info_input_spec = item_info_values.get(HubItemCLIKeys.INPUT_SPEC.value, [])
     check_item_type_declarations(item, item_info_values, ctx.obj.get("path_to_catalog"))
 
-    # Categorize items inputs from the item info in the catalog (Required and Default)
     required_item_inputs, default_item_inputs = categorize_item_inputs(
         item_info_input_spec=item_info_input_spec
     )
 
-    # If no item inputs provided by the user, make default as empty dictionary
     if item_inputs is None:
         item_inputs = {}
     item_inputs.update(_decode_item_inputs(item_inputs, item_info_input_spec))
-
-    ###################################
-    # Check missing required parameters
-    ###################################
 
     missing_keys = check_missing_required_inputs(
         parsed_inputs=item_inputs, required_item_inputs=required_item_inputs
@@ -554,25 +508,19 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         message = prepare_missing_inputs_error_message(missing_keys)
         raise click.UsageError(f"{message}\n\n{_ITEM_INPUT_MESSAGE}")
 
-    #####################################################################################
-    # Prepare item parameters
-    #####################################################################################
     sources = item_info.get("sources")
     if not sources:
         raise ClickException(f"{item} item doesn't contain any sources.")
 
-    # Consider annotations
     annotations = item_info.get("annotations")
     annotations_category, annotations_technology = extract_annotations(
         annotations=annotations
     )
 
-    # Give name to the server
     # TODO: add -state to terraform items, add -charts to helm chart items
     if not server_name:
         server_name = item
 
-    # Consider first element in the list!
     source = sources[0]
     version = item_info.get("version")
 
@@ -583,16 +531,9 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     working_directory_path = None
 
     if is_source == "directory":
-        #################################################################################
-        # Use local item (code is still local not available in any public git repository)
-        #################################################################################
         working_directory_path = source
 
     if is_source == "github":
-        #############################################################################
-        # Git clone item to be deployed (public repository available in the internet)
-        #############################################################################
-        # Define path for ~/.ewccli where everything is stored
         # random_id = generate_random_id()
         # cwd_command = f"{ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS}/{item}-{random_id}"
         command_path = f"{ewc_hub_config.EWC_CLI_DEFAULT_PATH_OUTPUTS}/{item}-{version}"
@@ -627,10 +568,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         raise ClickException(
             f"Working directory path is empty, please verify sources metadata in your hub catalogue for {item} item"
         )
-
-    ########################################################################
-    # Run logic based on the technology annotation of the item
-    ########################################################################
 
     is_gpu = (
         True
@@ -682,12 +619,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 f"{openstack_error_hint(op_error)}"
             )
 
-        #####################################################################################
-        # Authenticate to Openstack
-        #####################################################################################
-
         try:
-            # Step 1: Authenticate and initialize the OpenStack connection
             openstack_api = openstack_backend.connect(
                 auth_url=auth_url,
                 application_credential_id=application_credential_id,
@@ -699,23 +631,11 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 f"{openstack_error_hint(op_error)}"
             )
 
-        ##########################################
-        # Validate inputs
-        ###########################################
-        # R = required
-        # D = default
-        # catalog -> D (yaml inputs)
-        # user -> R or D (overwrite) (bash inputs)
-        ###########################################
-
-        # Prepare default parameters
         for d_item in default_item_inputs:
             default_item_input_name = d_item.get("name")
 
-            # If default value is not provided by the user.
             if default_item_input_name not in item_inputs:
                 # TODO: Improve this logic with new parameter in the catalog
-                # Take the default from the EWC values if they exist
                 if default_item_input_name in HUB_ENV_VARIABLES_MAP:
                     item_inputs[default_item_input_name] = (
                         get_hub_item_env_variable_value(
@@ -727,12 +647,8 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                         )
                     )
                 else:
-                    # Take the default from the catalog
                     item_inputs[default_item_input_name] = d_item.get("default")
 
-        # Validate all input parameters (R + D)
-        # (R) Validate required inputs
-        # (D) Validate default inputs provided by user (overwritten) or from default section of the catalog
         validation_message = validate_item_input_types(
             parsed_inputs=item_inputs,
             item_info_input_spec=item_info_input_spec,
@@ -740,10 +656,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
 
         if validation_message:
             raise click.UsageError(validation_message)
-
-        #####################################################################################
-        # Deploy Server (Openstack)
-        #####################################################################################
 
         catalog_sec_groups = item_info_values.get(
             HubItemCLIKeys.OS_SECURITY_GROUPS.value
@@ -766,7 +678,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 )
             )
 
-        # Warn when the user overrides the catalogue default flavour
         item_default_flavour_name = item_info_values.get(
             HubItemCLIKeys.OS_FLAVOR_NAME.value
         )
@@ -787,15 +698,12 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 )
             )
 
-        # Resolve external IP: an explicit --external-ip / --no-external-ip from
-        # the user always wins over the catalog (ewccli.externalIP); when the user
-        # did not pass the flag (None), fall back to the catalog value.
+        # An explicit --external-ip / --no-external-ip wins over the catalog's ewccli.externalIP.
         catalog_external_ip = item_info_ewccli.get(HubItemCLIKeys.EXTERNAL_IP.value)
         effective_external_ip = (
             external_ip if external_ip is not None else bool(catalog_external_ip)
         )
 
-        # Warn when the user overrides the catalogue default for external IP
         if external_ip is not None and external_ip != bool(catalog_external_ip):
             if catalog_external_ip is None:
                 catalog_ip_desc = "no default (external IP not requested)"
@@ -846,8 +754,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         external_ip_machine = outputs["external_ip_machine"]
         normalized_image_name: str | None = outputs.get("normalized_image_name")
 
-        # DNS CHECK
-
         check_dns = item_info_ewccli.get(HubItemCLIKeys.CHECK_DNS.value)
 
         if check_dns:
@@ -881,14 +787,11 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                     " and continue from where it left."
                 )
 
-        # ANSIBLE PLAYBOOK ITEM DEPLOYMENT
-
         if normalized_image_name is None:
             username = None
         else:
             username = ewc_hub_config.EWC_CLI_IMAGES_USER.get(normalized_image_name)
 
-        # If missing the mapping in the configuration is missing, so configuration file needs to be checked.
         if not username:
             console.print(
                 Panel(
@@ -897,15 +800,12 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                     style="red",
                 )
             )
-            # Exit with a non-zero status
             sys.exit(1)
 
-        # Install requirements for ansible playbook
         requirements_file_relative_path = item_info_values.get(
             HubItemCLIKeys.PATH_TO_REQUIREMENTS_FILE.value, "requirements.yml"
         )
 
-        # Run main ansible playbook
         main_file_relative_path = item_info_values.get(
             HubItemCLIKeys.PATH_TO_MAIN_FILE.value
         )
@@ -943,7 +843,6 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         else:
             show_item_table(hub_item=item_info)
 
-            # Build the message
             message = "[bold blue]🚀 Deployment Complete[/bold blue]\n"
             message += f"[bold]Item:[/bold] {item}-{version} has been successfully deployed.\n\n"
 
@@ -985,7 +884,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             f"EWC CLI cannot handle {HubItemTechnologyAnnotation.TERRAFORM.value} technology yet. Exiting."
         )
 
-        # Check if terraform is installed and ask to install it if not.
+        # TODO: Check if terraform is installed and ask to install it if not.
     else:
         _LOGGER.info(
             f"The item {item} uses {' & '.join(annotations_technology)} techonology. "
@@ -1005,11 +904,9 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
 @click.pass_context  # type: ignore[misc]
 def list_cmd(ctx: click.Context, force: bool = False) -> None:
     """List EWC Hub items."""
-    # The catalogue is re-downloaded on every invocation (see the group
-    # callback), so --force is kept only for backwards compatibility.
+    # --force is kept only for backwards compatibility: the group callback already re-downloads.
     download_items(force=force)
-    # Reload the catalogue: ctx.obj["items"] was loaded before the
-    # re-download, so without this the table would show stale versions.
+    # ctx.obj["items"] was loaded before this re-download, so reload it to avoid stale versions.
     ctx.obj["items"] = load_hub_items(
         path_to_catalog=ctx.obj.get("path_to_catalog")
         or ewc_hub_config.EWC_CLI_HUB_ITEMS_PATH

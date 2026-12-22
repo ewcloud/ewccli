@@ -41,7 +41,6 @@ class EWCCLIConfiguration:
     EWC_CLI_DEFAULT_PATH_INPUTS = EWC_CLI_BASE_PATH / "inputs"
     EWC_CLI_DEFAULT_PATH_OUTPUTS = EWC_CLI_BASE_PATH / "outputs"
 
-    # CPU images
     EWC_CLI_CPU_IMAGES = [
         "Rocky-8",
         "Rocky-9",
@@ -92,7 +91,6 @@ class EWCCLIConfiguration:
         },
     }
 
-    # GPU images
     EWC_CLI_GPU_IMAGES = [
         gpu_image
         for regions in EWC_CLI_GPU_IMAGES_SITE_MAP.values()
@@ -102,18 +100,15 @@ class EWCCLIConfiguration:
     # Openstack value of the GPU images
     EWC_CLI_OS_GPU_IMAGES_SITE_MAP: dict[str, dict[str, str]] = {
         Federee.ECMWF.value: {
-            Region.CCI1.value: "Rocky-9.8-GPU",  # This can be find after normalization
-            Region.CCI2.value: "Rocky-9.8-GPU",  # This can be find after normalization
+            Region.CCI1.value: "Rocky-9.8-GPU",  # found after normalization
+            Region.CCI2.value: "Rocky-9.8-GPU",  # found after normalization
         },
         Federee.EUMETSAT.value: {
-            Region.R1.value: "Ubuntu 24.04 NV_GRID_Open",  # ( usually fixed)
-            Region.R2.value: "Ubuntu 24.04 NV_GRID_Open",  # ( usually fixed)
+            Region.R1.value: "Ubuntu 24.04 NV_GRID_Open",  # usually fixed
+            Region.R2.value: "Ubuntu 24.04 NV_GRID_Open",  # usually fixed
         },
     }
 
-    # Flavors
-
-    # CPU
     DEFAULT_CPU_FLAVOURS_MAP: dict[str, dict[str, str]] = {
         Federee.ECMWF.value: {
             Region.CCI1.value: "4cpu-4gbmem-30gbdisk",
@@ -124,7 +119,6 @@ class EWCCLIConfiguration:
             Region.R2.value: "4cpu-4gbmem",
         },
     }
-    # GPU
     GPU_FLAVOURS_MAP: dict[str, dict[str, List[str]]] = {
         Federee.ECMWF.value: {
             Region.CCI1.value: [
@@ -165,8 +159,6 @@ class EWCCLIConfiguration:
         },
     }
 
-    # Network
-
     DEFAULT_NETWORK_MAP = {
         Federee.ECMWF.value: "private",
         Federee.EUMETSAT.value: "private",
@@ -183,12 +175,10 @@ class EWCCLIConfiguration:
         Federee.EUMETSAT.value: FedereeDNSMapping.EUMETSAT.value,
     }
 
-    # Business-defined SSH connection timeout: how long to wait (silently) for a
-    # newly provisioned VM to start accepting SSH traffic before running Ansible.
+    # How long to silently wait for a new VM to accept SSH before running Ansible.
     SSH_READY_TIMEOUT_SECONDS = 300
     # How often to poll the SSH port while waiting.
     SSH_READY_POLL_INTERVAL_SECONDS = 5
-    # Default SSH port used by the provisioned VMs.
     SSH_PORT = 22
 
     DEFAULT_SECURITY_GROUP_MAP = {

@@ -81,7 +81,6 @@ def kubeconfig_available() -> bool:
 
 def cloud_yaml_exists() -> bool:
     """Check if OpenStack clouds.yaml file exists."""
-    # Default OpenStack config paths (can vary by environment)
     default_paths = [
         Path(
             os.getenv("OS_CLIENT_CONFIG_FILE", _DEFAULT_OPENSTACK_CLOUD_CONFIG_PATH)
@@ -271,7 +270,6 @@ def select_provider() -> Any:
 
     radio_list = RadioList(choices)
 
-    # Use the widget's own default key bindings
     kb = radio_list.control.key_bindings
 
     @kb.add("enter")  # type: ignore[misc]
@@ -282,7 +280,6 @@ def select_provider() -> Any:
         ]  # values is list of tuples (display, value)
         event.app.exit(result=selected_value)
 
-    # Add quit keys as well
     @kb.add("c-c")  # type: ignore[misc]
     @kb.add("c-q")  # type: ignore[misc]
     def _(event: KeyPressEvent) -> None:
@@ -310,10 +307,8 @@ def select_provider() -> Any:
 def select_region(federee: str) -> str:
     """Select region based on the chosen federee."""
 
-    # Load allowed regions from your config
     allowed = ewc_hub_config.allowed_regions(federee)
 
-    # Convert to RadioList format: (display, value)
     choices = [(r, r) for r in allowed]
 
     radio_list = RadioList(choices)
@@ -473,17 +468,8 @@ def _resolve_default_paths(
 
 def init_command(data: LoginInput) -> None:
     """
-    Initialize an EWC CLI login session.
-
-    This orchestrates:
-    - federee selection
-    - region selection
-    - profile resolution
-    - SSH key validation or generation
-    - OpenStack credential resolution
-    - persistence of the login profile
+    Initialize an EWC CLI login session and persist the resulting profile.
     """
-    # 1.1 Resolve federee
     if not data.federee:
         federee = select_provider()
         if not federee:
@@ -494,11 +480,9 @@ def init_command(data: LoginInput) -> None:
 
     console.print(f"Considering federee: {federee}")
 
-    # 1.2 Resolve region
-    region = data.region  # always initialize
+    region = data.region
 
     if not region:
-        # If --region is not passed, ask interactively
         region = select_region(federee=federee)
 
     if not region:
@@ -515,7 +499,6 @@ def init_command(data: LoginInput) -> None:
 
     console.print(f"Considering region: {region}\n")
 
-    # 2. Resolve profile name
     store = ProfileStore()
     resolved_profile = store.resolve_name(
         profile=data.profile,
@@ -524,17 +507,14 @@ def init_command(data: LoginInput) -> None:
         region=region,
     )
 
-    # 3. Ensure profile does not already exist
     _ensure_profile_not_exists(store, resolved_profile)
 
-    # 4. Resolve SSH keys
     priv_path, pub_path = _resolve_ssh_keys(
         ssh_public_key_path=data.ssh_public_key_path,
         ssh_private_key_path=data.ssh_private_key_path,
         resolved_profile=resolved_profile,
     )
 
-    # 5. Resolve OpenStack credentials
     application_credential_id, application_credential_secret = (
         _resolve_openstack_credentials(
             data.application_credential_id,
@@ -557,7 +537,6 @@ def init_command(data: LoginInput) -> None:
     #     if token == "":
     #         token = None
 
-    # 6. Build the Pydantic model
     profile_data = ProfileData(
         federee=federee,
         tenant_name=data.tenant_name,
@@ -570,7 +549,6 @@ def init_command(data: LoginInput) -> None:
         application_credential_secret=application_credential_secret,
     )
 
-    # 7. Save profile
     store.save_default(profile_data)
     store.save(profile_data)
 
@@ -585,15 +563,7 @@ def _resolve_ssh_keys(
     resolved_profile: str,
 ) -> tuple[str, str]:
     """
-    Resolve SSH keypair for the login flow.
-
-    Delegates all SSH key validation and generation logic to
-    `check_and_generate_ssh_keys`, which uses SSHKeyManager internally.
-
-    Returns
-    -------
-    tuple[str, str]
-        The resolved private and public SSH key paths.
+    Resolve the (private, public) SSH key paths for the login flow.
     """
     return check_and_generate_ssh_keys(
         ssh_public_key_path=ssh_public_key_path,
@@ -608,16 +578,10 @@ def _resolve_openstack_credentials(  # noqa: CCR001
     cloud_name: str = "openstack",
 ) -> tuple[str, str]:
     """
-    Resolve OpenStack application credentials.
+    Resolve the OpenStack application credential (ID, secret) pair.
 
-    If a valid OpenStack clouds.yaml is detected, credentials are skipped.
-    Otherwise, missing values are retrieved from environment variables
-    or prompted interactively.
-
-    Returns
-    -------
-    tuple[str, str]
-        The resolved (ID, secret) pair.
+    Read from clouds.yaml when available, otherwise from environment variables
+    or interactive prompts.
     """
     if openstack_config_available(cloud_name=cloud_name):
         os_cloud_config_file_path = os.getenv("OS_CLIENT_CONFIG_FILE")
@@ -646,7 +610,6 @@ def _resolve_openstack_credentials(  # noqa: CCR001
 
     elif not application_credential_id or not application_credential_secret:
         if not application_credential_id:
-            # Handle OpenStack credential ID
             application_credential_id = (
                 application_credential_id
                 or os.getenv("OS_APPLICATION_CREDENTIAL_ID")
@@ -656,7 +619,6 @@ def _resolve_openstack_credentials(  # noqa: CCR001
             )
 
         if not application_credential_secret:
-            # Handle OpenStack credential secret
             application_credential_secret = (
                 application_credential_secret
                 or os.getenv("OS_APPLICATION_CREDENTIAL_SECRET")
@@ -669,7 +631,6 @@ def _resolve_openstack_credentials(  # noqa: CCR001
 
     else:
         if not application_credential_id:
-            # Handle OpenStack credential ID
             application_credential_id = (
                 application_credential_id
                 or os.getenv("OS_APPLICATION_CREDENTIAL_ID")
@@ -679,7 +640,6 @@ def _resolve_openstack_credentials(  # noqa: CCR001
             )
 
         if not application_credential_secret:
-            # Handle OpenStack credential secret
             application_credential_secret = (
                 application_credential_secret
                 or os.getenv("OS_APPLICATION_CREDENTIAL_SECRET")
@@ -693,12 +653,7 @@ def _resolve_openstack_credentials(  # noqa: CCR001
 
 def _ensure_profile_not_exists(store: ProfileStore, resolved_profile: str) -> None:
     """
-    Ensure that a profile with the given name does not already exist.
-
-    Raises
-    ------
-    click.Abort
-        If the profile already exists.
+    Abort (click.Abort) if a profile with the given name already exists.
     """
     if store.exists(resolved_profile):
         click.secho(

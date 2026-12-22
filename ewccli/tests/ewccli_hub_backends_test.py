@@ -19,12 +19,7 @@ from ewccli.commands.hub.hub_backends import git_clone_item
 
 @pytest.fixture
 def local_repo(tmp_path):
-    """Create a local git repo with a tag and a later commit on main.
-
-    Layout:
-        tag 1.0.0 -> f.txt contains "v1"
-        HEAD (main) -> f.txt contains "v2-later-commit"
-    """
+    """Local git repo: tag 1.0.0 has f.txt "v1", main HEAD has "v2-later-commit"."""
     repo = tmp_path / "itemrepo"
     repo.mkdir()
 
@@ -76,14 +71,9 @@ def test_fresh_clone_checks_out_ref(local_repo, tmp_path):
 
 
 def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
-    """Even when the clone is skipped, the repo must be brought to the ref.
-
-    This is the core of the issue: without --force the clone is skipped, but
-    different users deploying the same item version must run the same code.
-    """
+    """Even when the clone is skipped, the repo must be brought to the ref."""
     out = tmp_path / "out"
 
-    # First run: clone at ref
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
         repo_name="itemrepo",
@@ -92,9 +82,7 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     )
     assert rc == 0
 
-    # Simulate new commits landing on main after the clone.
-    # The clone does not inherit the source repo's local git config, and CI
-    # runners may have no global identity, so pass it inline.
+    # Commit on main after the clone; pass an inline identity since CI runners may lack one.
     repo = out / "itemrepo"
     (repo / "f.txt").write_text("v3-even-later")
     subprocess.run(

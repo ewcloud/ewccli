@@ -45,7 +45,6 @@ def delete(ctx, record_name: str):
     Example:
          ewc dns delete myrecord
     """
-    # Add your backend logic here
     namespace = ctx.cli_config["tenant_name"]
     ctx.k8s_backend.delete_custom_resource(
         group=RecordGVR.group,
@@ -203,7 +202,6 @@ ewc dns create \
         # click.echo(json.dumps(dns_record_config, indent=2))
         click.echo(yaml.safe_dump(dns_record_config, sort_keys=False))
     else:
-        # Add your backend logic here
         ctx.k8s_backend.create_custom_resource(
             group=RecordGVR.group,
             version=RecordGVR.version,

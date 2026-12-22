@@ -34,9 +34,6 @@ def runner():
     return CliRunner()
 
 
-# -----------------------------
-# VALID SSH KEY FIXTURES
-# -----------------------------
 @pytest.fixture
 def valid_private_key_pem() -> str:
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -65,15 +62,11 @@ def valid_public_key_openssh(valid_private_key_pem: str) -> str:
     ).decode("utf-8")
 
 
-# -----------------------------
-# Mock profile loader globally
-# -----------------------------
 @pytest.fixture(autouse=True)
 def mock_profile_loader(tmp_path, valid_private_key_pem, valid_public_key_openssh):
     pub_key = tmp_path / "id_rsa.pub"
     priv_key = tmp_path / "id_rsa"
 
-    # write VALID keys
     pub_key.write_text(valid_public_key_openssh)
     priv_key.write_text(valid_private_key_pem)
 
@@ -94,14 +87,9 @@ def mock_profile_loader(tmp_path, valid_private_key_pem, valid_public_key_openss
         yield mock_load
 
 
-# -----------------------------
-# Mock ctx.obj (CRITICAL)
-# -----------------------------
 @pytest.fixture(autouse=True)
 def mock_ctx_obj(monkeypatch, tmp_path):
-    # Hermetic catalogue: the hub group now refreshes the catalogue on every
-    # invocation, so tests must provide a file instead of relying on the
-    # network or on ~/.ewccli/items.yaml existing.
+    # The hub group refreshes the catalogue on every run, so provide a local one.
     catalog = tmp_path / "items.yaml"
     catalog.write_text(
         """
@@ -120,8 +108,7 @@ spec:
 """
     )
 
-    # Redirect the group's --path-to-catalog default (bound at import time)
-    # and the config path used for the "is default catalogue" check.
+    # The --path-to-catalog default is bound at import time, so patch it and the config path.
     from ewccli.commands.hub.hub_command import ewc_hub_command
 
     # A stray env var would override the option default.
@@ -144,21 +131,13 @@ spec:
         yield
 
 
-# -----------------------------
-# CLI tests
-# -----------------------------
 def test_deploy_help(runner):
     result = runner.invoke(cli, ["hub", "deploy", "--help"])
     assert result.exit_code == 0
 
 
 def test_hub_list_force_reloads_catalog(runner):
-    """`hub list --force` must reload the catalogue after re-downloading.
-
-    Regression test: the group callback loaded items BEFORE the forced
-    re-download, so the first `--force` run showed stale versions and only
-    the second run picked up the new ones.
-    """
+    """`hub list --force` must reload the catalogue after re-downloading."""
     stale_items = {"old-item": {"version": "1.0.0"}}
     fresh_items = {"new-item": {"version": "2.0.0"}}
 
@@ -175,20 +154,16 @@ def test_hub_list_force_reloads_catalog(runner):
     assert result.exit_code == 0
     # The catalogue is loaded twice: once by the group, once after re-download.
     assert m_load.call_count == 2
-    # The re-download must be forced.
     m_download.assert_called_with(force=True)
-    # The table must show the freshly downloaded catalogue, not the stale one.
     m_table.assert_called_with(hub_items=fresh_items)
 
 
 def test_deploy_dry_run_minimal(runner):
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,
@@ -239,7 +214,7 @@ def test_deploy_dry_run_minimal(runner):
 
 
 def test_deploy_ssh_flags_removed(runner, tmp_path, valid_private_key_pem, valid_public_key_openssh):
-    """SSH key flags are login-only now (issue #188): hub deploy must reject them."""
+    """SSH key flags are login-only: hub deploy must reject them."""
     pub_key = tmp_path / "id_rsa.pub"
     priv_key = tmp_path / "id_rsa"
 
@@ -285,9 +260,6 @@ def test_deploy_uses_profile_ssh_keys(
     assert result.exit_code == 0
 
 
-# -----------------------------
-# _validate_item EWCCLI-compatibility check (issue #197)
-# -----------------------------
 def _make_ctx(items):
     return SimpleNamespace(obj={"items": items})
 
@@ -356,9 +328,6 @@ def test_validate_item_rejects_compatible_but_not_deployable():
     assert "not deployable" in str(exc.value)
 
 
-# -----------------------------
-# Catalogue inputSpec type declarations (issue #229)
-# -----------------------------
 def _write_catalog(tmp_path, type_declaration, input_name="a", output_spec=""):
     catalog = tmp_path / "bad-items.yaml"
     catalog.write_text(
@@ -402,8 +371,7 @@ spec:
 def test_deploy_aborts_on_invalid_catalog_type_before_any_side_effect(
     runner, tmp_path, type_declaration, expected
 ):
-    """Step 3 of the issue reproduction: a bad type stops the deploy before cloning,
-    connecting to OpenStack or creating a server, and nothing in it is executed."""
+    """A bad type stops the deploy before cloning, connecting or creating a server."""
     marker = tmp_path / "executed"
     catalog = _write_catalog(tmp_path, type_declaration.format(marker=marker))
 
@@ -470,7 +438,7 @@ def test_deploy_accepts_supported_catalog_type(runner, tmp_path):
 def test_deploy_aborts_on_invalid_output_type_before_any_side_effect(
     runner, tmp_path, output_type, expected
 ):
-    """outputSpec types follow the same rules as inputSpec types (task 7 of #229)."""
+    """outputSpec types follow the same rules as inputSpec types."""
     output_spec = f"""        outputSpec:
           - name: result
             type: {output_type}"""
@@ -531,8 +499,7 @@ def test_deploy_accepts_supported_output_type(runner, tmp_path):
 
 
 def test_deploy_aborts_on_unusable_input_name_before_any_side_effect(runner, tmp_path):
-    """An input name pydantic refuses stops the deploy as a catalogue error, before
-    cloning: the early check builds the whole validation model, not just the types."""
+    """An input name pydantic refuses stops the deploy as a catalogue error before cloning."""
     catalog = _write_catalog(tmp_path, "str", input_name="model_config")
 
     with (
@@ -588,20 +555,13 @@ def test_deploy_error_names_the_default_catalog(runner, tmp_path):
     )
     m_clone.assert_not_called()
 
-# -----------------------------
-# External IP override (issue #220)
-# -----------------------------
+
 _CATALOG_KEY_UNSET = object()
 
 
 @pytest.fixture
 def hub_deploy_external_ip(runner, tmp_path, monkeypatch):
-    """Run ``hub deploy`` against a hermetic item and capture the server inputs.
-
-    The helper returned by the fixture accepts ``catalog_external_ip`` (the
-    item's ``ewccli.externalIP`` value), ``args`` (extra CLI flags) and ``env``
-    (environment variables) and returns ``(result, server_inputs)``.
-    """
+    """Return a helper running a hermetic ``hub deploy``; it yields ``(result, server_inputs)``."""
     monkeypatch.delenv("EWC_CLI_EXTERNAL_IP", raising=False)
 
     source_dir = tmp_path / "item-source"
@@ -764,8 +724,7 @@ def test_hub_deploy_explicit_flag_beats_env_var(
 
 
 def test_hub_deploy_reads_str_item_inputs_literally(runner, tmp_path, monkeypatch):
-    """Regression for #259: ``str`` inputs such as ``8080`` or ``no`` must reach
-    Ansible as strings instead of failing type validation as int/bool."""
+    """``str`` inputs such as ``8080`` or ``no`` reach Ansible as strings."""
     monkeypatch.delenv("EWC_CLI_ITEM_INPUTS", raising=False)
 
     source_dir = tmp_path / "item-source"

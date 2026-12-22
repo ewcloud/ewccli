@@ -17,11 +17,6 @@ from cryptography.hazmat.primitives import serialization
 from ewccli.ssh_keys_manager import SSHKeyManager, SSHKeyError
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def manager() -> SSHKeyManager:
     return SSHKeyManager()
@@ -52,11 +47,6 @@ def valid_public_key_openssh(valid_private_key_pem: str) -> str:
     ).decode("utf-8")
 
 
-# ---------------------------------------------------------------------------
-# Decoding tests
-# ---------------------------------------------------------------------------
-
-
 def test_load_private_encoded_success(manager, valid_private_key_pem):
     encoded = base64.b64encode(valid_private_key_pem.encode()).decode()
     result = manager.load_private_encoded(encoded)
@@ -79,11 +69,6 @@ def test_load_public_encoded_missing(manager):
         manager.load_public_encoded(None)
 
 
-# ---------------------------------------------------------------------------
-# Verification tests
-# ---------------------------------------------------------------------------
-
-
 def test_verify_private_valid(manager, valid_private_key_pem):
     manager.verify_private(valid_private_key_pem)  # Should not raise
 
@@ -91,11 +76,6 @@ def test_verify_private_valid(manager, valid_private_key_pem):
 def test_verify_private_invalid(manager):
     with pytest.raises(SSHKeyError):
         manager.verify_private("not a real key")
-
-
-# ---------------------------------------------------------------------------
-# Saving tests
-# ---------------------------------------------------------------------------
 
 
 def test_save_key_creates_file(manager, tmp_path):
@@ -131,11 +111,6 @@ def test_save_encoded_keys(
     assert pub_path.exists()
 
 
-# ---------------------------------------------------------------------------
-# Keypair generation tests
-# ---------------------------------------------------------------------------
-
-
 def test_generate_keypair(manager, tmp_path, monkeypatch):
     monkeypatch.setattr(manager, "repo_path", tmp_path)
 
@@ -146,11 +121,6 @@ def test_generate_keypair(manager, tmp_path, monkeypatch):
 
     assert "PRIVATE KEY" in priv_path.read_text()
     assert pub_path.read_text().startswith("ssh-")
-
-
-# ---------------------------------------------------------------------------
-# Existence + matching tests
-# ---------------------------------------------------------------------------
 
 
 def test_keys_exist(manager, tmp_path):
