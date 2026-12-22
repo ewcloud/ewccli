@@ -109,7 +109,13 @@ class OpenstackBackend:
         app_version: str = "3",
         auth_type: str = "v3applicationcredential",
     ) -> openstack.connect:
-        """Create a connection to OpenStack; unset credentials fall back to the instance's."""
+        """Create a connection to OpenStack; unset credentials fall back to the instance's.
+
+        :param auth_url: Openstack authorization URL
+        :param application_credential_id: OpenStack Application Credential ID
+        :param application_credential_secret: OpenStack Application Credential Secret
+        :param auth_type: OpenStack authentication type
+        """
         os_app_credential_id = application_credential_id or self.credential_id
         os_app_credential_secret = (
             application_credential_secret or self.credential_secret
@@ -147,11 +153,20 @@ class OpenstackBackend:
 
         If waiting for the server fails, it is deleted and recreated, up to ``attempts`` times.
 
-        :param flavour_name: The server flavour, e.g. 'c2.large'
-        :param keypair_name: The OpenStack key-pair to use (must exist)
-        :param attempts: Number of creation attempts
-        :param wait_time_s: Maximum wait for creation or deletion
+        :param conn: The OpenStack connection
+        :param server_name: The server name
+        :param image_name: The server instance base image
+        :param flavour_name: The server flavour (type), i.e. 'c2.large'
+        :param networks: list of networks for the VM (tuple)
+        :param keypair_name: The OpenStack SSH key-pair to use (this must exist)
+        :param sec_groups: list of security groups for the VM (tuple)
+        :param attempts: The number of create attempts. If the server fails
+                        this function uses this value to decide whether to try
+                        and create it.
+        :param retry_delay_s: The delay between creation attempts.
+        :param wait_time_s: The maximum period to wait (for creation or deletion).
         :param root_volume: Root volume size in GB
+        :param dry_run: Dry run.
         :returns: ``(ServerResult, message, server)``
         """
         if len(server_name) > _MAX_CHARACTERS_SERVER_NAME_OPENSTACK:
@@ -1184,6 +1199,10 @@ class OpenstackBackend:
         """Resolve the external network used to allocate floating IPs.
 
         Manila/SFS networks are skipped: their floating IPs are not internet reachable.
+
+        :param conn: The OpenStack connection
+        :param federee: The federee (e.g. "EUMETSAT", "ECMWF")
+        :returns: The external Network to allocate floating IPs from
         """
         configured_name = ewc_hub_config.DEFAULT_EXTERNAL_NETWORK_MAP.get(federee)
 
@@ -1219,6 +1238,11 @@ class OpenstackBackend:
         """Return the server port on ``network_name``, falling back to the first port.
 
         Servers may also have a manila/SFS port, which must not get the floating IP.
+
+        :param conn: The OpenStack connection
+        :param server: Server object
+        :param network_name: Name of the network the port must belong to
+        :returns: The matching Port (falls back to the first port found)
         """
         ports = list(conn.network.ports(device_id=server.id))
         if not ports:
@@ -1241,7 +1265,11 @@ class OpenstackBackend:
         federee: str,
         dry_run: bool = False,
     ) -> Tuple[ExternalIPResult, str, Optional[str]]:
-        """Attach a floating IP to the machine, reusing an unattached one if available."""
+        """Attach a floating IP to the machine, reusing an unattached one if available.
+
+        :param conn: The OpenStack connection
+        :param server: Server object
+        """
         # Check if the VM has already a floating IP
         networks_ips = {}
 
@@ -1335,7 +1363,12 @@ class OpenstackBackend:
     def remove_network(  # noqa: CFQ004
         self, conn: openstack.connection.Connection, server: Server, network_name: str
     ) -> NetworkResult:
-        """Detach the named network from the machine."""
+        """Detach the named network from the machine.
+
+        :param conn: The OpenStack connection
+        :param server: Server object
+        :param network_name: name of the network
+        """
         # Get the network object
         # List all interfaces (ports) attached to the server
         interfaces = list(conn.compute.server_interfaces(server))
@@ -1396,7 +1429,12 @@ class OpenstackBackend:
         public_key_path: str,
         dry_run: bool = False,
     ) -> Tuple[KeyPairResult, str]:
-        """Create a keypair from an SSH public key, or reuse a matching existing one."""
+        """Create a keypair from an SSH public key, or reuse a matching existing one.
+
+        :param conn: The OpenStack connection
+        :param keypair_name: The keypair name
+        :param public_key_path: Path to the public_key_path
+        """
         if dry_run:
             _LOGGER.debug(f"[Dry Run] Would create keypair '{keypair_name}'.")
             return (
@@ -1459,7 +1497,12 @@ class OpenstackBackend:
         keypair_name: str,
         dry_run: bool = False,
     ) -> Tuple[KeyPairResult, str]:
-        """Delete an existing keypair from OpenStack."""
+        """Delete an existing keypair from OpenStack.
+
+        :param conn: The OpenStack connection
+        :param keypair_name: The name of the keypair to delete
+        :param dry_run: If True, do not actually delete the keypair
+        """
         if dry_run:
             _LOGGER.debug(f"[Dry Run] Would delete keypair '{keypair_name}'.")
             return (

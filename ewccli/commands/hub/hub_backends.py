@@ -212,6 +212,9 @@ def _is_safe_git_ref(ref: Optional[str]) -> bool:
 
     Rejects a leading dash (parsed as an option) and NUL bytes; a missing ref
     is safe since nothing is checked out.
+
+    :param ref: Git ref (tag, branch or commit) taken from the catalogue.
+    :returns: True if the ref is missing or can be safely passed to Git.
     """
     if not ref:
         return True
@@ -233,8 +236,10 @@ def git_clone_item(
     :param command_path: Directory the repository is cloned into.
     :param dry_run: When True, no action is performed.
     :param force: When True, delete an existing clone before cloning again.
-    :param ref: Git ref (tag, branch or commit) to checkout, even when an
-        existing clone is reused.
+    :param ref: Git ref (tag, branch or commit) to checkout after cloning.
+        When provided, the repository is always brought to this ref, even
+        when the clone itself is skipped because it already exists, so that
+        different users deploying the same item version run the same code.
     :returns: Tuple of (return code, message).
     """
     ########################################################################
