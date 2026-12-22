@@ -61,8 +61,7 @@ def _server_metadata(server: object) -> Mapping[str, Any]:
     if server is None:
         return {}
 
-    # Prefer the attribute. A MagicMock's .get() is another mock, which would
-    # hide metadata the tests assign directly.
+    # Prefer the attribute: a MagicMock's .get() would hide test-assigned metadata.
     metadata: Any = getattr(server, "metadata", None)
     if metadata is None and isinstance(server, Mapping):
         metadata = cast(Mapping[str, Any], server).get("metadata")
@@ -92,7 +91,6 @@ class OpenstackBackend:
         :param application_credential_secret: OpenStack application credential secret.
         :param auth_url: Openstack Auth URL
         """
-        # Try loading from parameters or fall back to env vars
         self.credential_id = application_credential_id or os.getenv(
             "OS_APPLICATION_CREDENTIAL_ID"
         )
@@ -176,12 +174,9 @@ class OpenstackBackend:
             )
             sys.exit(1)
 
-        # Do nothing if the server appears to exist
         server_info = conn.get_server(name_or_id=server_name)
 
         if server_info:
-            # Yes!
-            # Success, unchanged
             return (
                 ServerResult(True, False, 0),
                 f"{server_name} VM already exists on Openstack. No VM will be created.",
@@ -218,7 +213,6 @@ class OpenstackBackend:
 
         security_group_names = []
 
-        # Normalize sec_groups to a list[str]
         normalized_sec_groups: list[str] = (
             list(sec_groups) if sec_groups is not None else []
         )
@@ -259,7 +253,6 @@ class OpenstackBackend:
 
                 network_info.append({"uuid": network.id})
 
-        # The number of times we had to re-create this server instance.
         num_create_failures = 0
 
         attempt = 1
@@ -271,64 +264,6 @@ class OpenstackBackend:
             _LOGGER.info(f"Creating {server_name} (attempt n.{attempt}/{attempts})...")
 
             try:
-                # name – Something to name the server.
-                # image – Image dict, name or ID to boot with. image is required unless boot_volume is given.
-                # flavor – Flavor dict, name or ID to boot onto.
-                # auto_ip – Whether to take actions to find a routable IP for the server. (defaults to True)
-                # ips – List of IPs to attach to the server (defaults to None)
-                # ip_pool – Name of the network or floating IP pool to get an address from. (defaults to None)
-                # root_volume – Name or ID of a volume to boot from (defaults to None - deprecated,
-                #   use boot_volume)
-                # boot_volume – Name or ID of a volume to boot from (defaults to None)
-                # terminate_volume – If booting from a volume, whether it should be deleted
-                #    when the server is destroyed. (defaults to False)
-                # volumes – (optional) A list of volumes to attach to the server
-                # metadata – (optional) A dict of arbitrary key/value metadata to store for this server.
-                #   Both keys and values must be <=255 characters.
-                # files – (optional, deprecated) A dict of files to overwrite on the server upon boot.
-                #   Keys are file names (i.e. /etc/passwd) and values are the file contents
-                #   (either as a string or as a file-like object). A maximum of five entries is allowed,
-                #   and each file must be 10k or less.
-                # reservation_id – a UUID for the set of servers being requested.
-                # min_count – (optional extension) The minimum number of servers to launch.
-                # max_count – (optional extension) The maximum number of servers to launch.
-                # security_groups – A list of security group names
-                # userdata – user data to pass to be exposed by the metadata server
-                #   this can be a file type object as well or a string.
-                # key_name – (optional extension) name of previously created keypair
-                #   to inject into the instance.
-                # availability_zone – Name of the availability zone for instance placement.
-                # block_device_mapping – (optional) A dict of block device mappings for this server.
-                # block_device_mapping_v2 – (optional) A dict of block device mappings for this server.
-                # nics – (optional extension) an ordered list of nics to be added to this server,
-                #   with information about connected networks, fixed IPs, port etc.
-                # scheduler_hints – (optional extension) arbitrary key-value pairs
-                #   specified by the client to help boot an instance
-                # config_drive – (optional extension) value for config drive either boolean, or volume-id
-                # disk_config – (optional extension) control how the disk is partitioned
-                #   when the server is created. possible values are ‘AUTO’ or ‘MANUAL’.
-                # admin_pass – (optional extension) add a user supplied admin password.
-                # wait – (optional) Wait for the address to appear as assigned to the server.
-                #   Defaults to False.
-                # timeout – (optional) Seconds to wait, defaults to 60. See the wait parameter.
-                # reuse_ips – (optional) Whether to attempt to reuse pre-existing floating ips
-                #   should a floating IP be needed (defaults to True)
-                # network – (optional) Network dict or name or ID to attach the server to.
-                #   Mutually exclusive with the nics parameter. Can also be a list of network names
-                #   or IDs or network dicts.
-                # boot_from_volume – Whether to boot from volume. ‘boot_volume’ implies True,
-                #   but boot_from_volume=True with no boot_volume is valid and will create a volume
-                #   from the image and use that.
-                # volume_size – When booting an image from volume, how big should the created volume be?
-                #    Defaults to 50.
-                # nat_destination – Which network should a created floating IP be attached to,
-                #   if it’s not possible to infer from the cloud’s configuration. (Optional, defaults to None)
-                # group – ServerGroup dict, name or id to boot the server in.
-                #   If a group is provided in both scheduler_hints and in the group param,
-                #   the group param will win.
-                #   (Optional, defaults to None)
-
-                # Always boot from volume
                 server = conn.compute.create_server(
                     name=server_name,
                     image_id=image.id,
@@ -353,8 +288,6 @@ class OpenstackBackend:
                 time.sleep(5)
 
             except openstack.exceptions.HttpException as ex:
-                # Something wrong creating the server.
-                # Nothing we can do here.
                 return (
                     ServerResult(False, False, 0),
                     f"HttpException ({server_name}): {ex}",
@@ -373,18 +306,12 @@ class OpenstackBackend:
             if new_server:
                 success = True
             else:
-                # Failed to create a server.
-                # Count it.
                 num_create_failures += 1
 
                 _LOGGER.error(f"Failed ({server_name}) attempt no {attempt}.")
 
-                # Delete the instance
-                # (unless this is our last attempt)
                 if attempt < attempts:
                     _LOGGER.info(f"Deleting... ({server_name})")
-                    # Delete the instance
-                    # and wait for it...
                     conn.compute.delete_server(server)
 
                     try:
@@ -396,8 +323,6 @@ class OpenstackBackend:
                     time.sleep(retry_delay_s)
                 attempt += 1
 
-        # Set 'changed'.
-        # If not successful this is ignored.
         if success:
             return (
                 ServerResult(success, True, num_create_failures),
@@ -462,7 +387,6 @@ class OpenstackBackend:
             created_volumes = []
 
             try:
-                # Create all volumes
                 for idx, size in enumerate(volume_sizes):
                     suffix = int(time.time())
                     vol_name = f"{base_name}-vol-{idx + 1}-{suffix}"
@@ -476,7 +400,6 @@ class OpenstackBackend:
                     )
                     created_volumes.append(vol)
 
-                # Wait for all volumes to become available
                 ready_volumes = []
                 for vol in created_volumes:
                     _LOGGER.info(f"Waiting for volume {vol.name} to become available")
@@ -498,7 +421,6 @@ class OpenstackBackend:
                 error_message = f"Volume creation failed: {ex}"
                 _LOGGER.error(error_message)
 
-                # Cleanup failed volumes
                 for vol in created_volumes:
                     try:
                         _LOGGER.warning(f"Deleting failed volume {vol.name}")
@@ -536,10 +458,8 @@ class OpenstackBackend:
         :return: List of matching volumes
         """
 
-        # Default metadata filter
         base_metadata = {"ewccli": "true"}
 
-        # Merge user-provided metadata
         if metadata:
             base_metadata.update(metadata)
 
@@ -555,7 +475,6 @@ class OpenstackBackend:
         if status:
             filters["status"] = status
 
-        # Query volumes
         return list(conn.block_storage.volumes(details=True, **filters))
 
     def delete_volumes(  # noqa: CCR001, CFQ002
@@ -580,18 +499,14 @@ class OpenstackBackend:
         :param dry_run: Do not delete anything
         :return: (ExtraVolumesResult, list of deleted volumes, message)
         """
-        # Default metadata filter
         base_metadata = {"ewccli": "true"}
 
-        # Add server-name if provided
         if base_name:
             base_metadata["server_name"] = base_name
 
-        # Merge user metadata
         if metadata:
             base_metadata.update(metadata)
 
-        # Find volumes
         volumes = list(conn.block_storage.volumes(details=True, metadata=base_metadata))
 
         if not volumes:
@@ -681,7 +596,6 @@ class OpenstackBackend:
             attachments = []
 
             try:
-                # Create attachments
                 for vol in volumes:
                     _LOGGER.info(
                         f"Creating attachment for volume {vol.name} ({vol.id})"
@@ -692,7 +606,6 @@ class OpenstackBackend:
                     )
                     attachments.append(attachment)
 
-                # Wait for all volumes to become in-use
                 for vol in volumes:
                     _LOGGER.info(f"Waiting for volume {vol.name} to become in-use")
                     conn.block_storage.wait_for_status(
@@ -712,7 +625,6 @@ class OpenstackBackend:
                 error_message = f"Volume attachment failed: {ex}"
                 _LOGGER.error(error_message)
 
-                # Cleanup attachments
                 for attachment in attachments:
                     try:
                         _LOGGER.warning(
@@ -777,13 +689,11 @@ class OpenstackBackend:
             deleted_volume_ids = []
 
             try:
-                # 1. DETACH
                 for vol in volumes:
                     _LOGGER.info(
                         f"Detaching volume {vol.name} ({vol.id}) from server {server_id}"
                     )
 
-                    # Find attachment
                     attachments = conn.compute.volume_attachments(server_id)
                     attachment = next(
                         (a for a in attachments if a.volume_id == vol.id), None
@@ -796,7 +706,6 @@ class OpenstackBackend:
                             ignore_missing=True,
                         )
 
-                    # Wait for detachment
                     _LOGGER.info(
                         f"Waiting for volume {vol.name} to return to 'available'"
                     )
@@ -807,12 +716,10 @@ class OpenstackBackend:
                         wait=wait_time_s,
                     )
 
-                # 2. DELETE
                 for vol in volumes:
                     _LOGGER.info(f"Deleting volume {vol.name} ({vol.id})")
                     conn.block_storage.delete_volume(vol, ignore_missing=True)
 
-                    # Wait for deletion
                     conn.block_storage.wait_for_delete(vol, wait=wait_time_s)
                     deleted_volume_ids.append(vol.id)
 
@@ -913,18 +820,15 @@ class OpenstackBackend:
             if not name:
                 return False
 
-            # GPU images
             if gpu_image and prefix == gpu_image:
                 if gpu_image.lower().startswith("rocky"):
                     return match_gpu_rocky(name)
 
                 return match_gpu_ubuntu(name)
 
-            # CPU Ubuntu
             if prefix.lower() in {"ubuntu-22.04", "ubuntu-24.04"}:
                 return match_cpu_ubuntu(prefix, name)
 
-            # CPU Rocky
             if prefix.lower().startswith(("rocky-8", "rocky-9")):
                 return match_cpu_rocky(prefix, name)
 
@@ -956,10 +860,8 @@ class OpenstackBackend:
         image = conn.compute.find_image(image_name)
 
         if not image:
-            # CPU images are already a list[str]
             cpu_images = ewc_hub_config.EWC_CLI_CPU_IMAGES
 
-            # GPU image is a single string, not a dict
             gpu_image = ewc_hub_config.EWC_CLI_GPU_IMAGES_SITE_MAP[federee][region]
 
             total_images: list[str] = cpu_images + [gpu_image]
@@ -1030,10 +932,8 @@ class OpenstackBackend:
                 "Listing only VMs created with EWC CLI. If you want to see all VMs, use --show-all flag."
             )
 
-        # List all servers
         servers: Dict[str, Any] = {}
 
-        # Build a dict of image IDs to image names
         image_map = {image.id: image.name for image in conn.compute.images()}
 
         for server in conn.compute.servers():
@@ -1115,7 +1015,6 @@ class OpenstackBackend:
 
         _LOGGER.info(f"Deleting... ({server_name})")
 
-        # Verify if the server exists
         if server_info is None:
             server_info = conn.get_server(name_or_id=server_name)
 
@@ -1131,8 +1030,6 @@ class OpenstackBackend:
                 UNMANAGED_SERVER_DELETE_MESSAGE,
             )
 
-        # Delete the instance
-        # and wait for it...
         conn.compute.delete_server(server_info)
 
         time.sleep(10)
@@ -1168,13 +1065,11 @@ class OpenstackBackend:
                 f"Found floating IP {fip.floating_ip_address} on port {server_port.id}"
             )
 
-            # 1. Detach floating IP from the port
             conn.network.update_ip(fip, port_id=None)
             _LOGGER.info(
                 f"Floating IP ({fip.floating_ip_address}) detached from the machine."
             )
 
-            # 2. Release (delete) the floating IP
             conn.network.delete_ip(fip, ignore_missing=True)
             _LOGGER.info(
                 f"Floating IP ({fip.floating_ip_address}) released back to the pool."
@@ -1270,7 +1165,6 @@ class OpenstackBackend:
         :param conn: The OpenStack connection
         :param server: Server object
         """
-        # Check if the VM has already a floating IP
         networks_ips = {}
 
         if dry_run:
@@ -1311,9 +1205,7 @@ class OpenstackBackend:
         try:
             network = self._resolve_external_network(conn=conn, federee=federee)
 
-            # Only reuse floating IPs allocated on the external network:
-            # a DOWN floating IP on the manila/SFS network is not
-            # internet reachable.
+            # DOWN floating IPs on the manila/SFS network are not internet reachable.
             floating_ips = list(
                 conn.network.ips(status="DOWN", floating_network_id=network.id)
             )
@@ -1355,9 +1247,7 @@ class OpenstackBackend:
         """
         List all networks accessible via the OpenStack connection.
         """
-        networks: Generator[Network] = (
-            conn.network.networks()
-        )  # returns a generator of Network objects
+        networks: Generator[Network] = conn.network.networks()
         return networks
 
     def remove_network(  # noqa: CFQ004
@@ -1369,10 +1259,7 @@ class OpenstackBackend:
         :param server: Server object
         :param network_name: name of the network
         """
-        # Get the network object
-        # List all interfaces (ports) attached to the server
         interfaces = list(conn.compute.server_interfaces(server))
-        # Iterate over interfaces and detach the one you want
         detached = False
 
         for iface in interfaces:
@@ -1404,16 +1291,13 @@ class OpenstackBackend:
 
         :raises ValueError: if the local key file or the keypair's public key is missing.
         """
-        # Ensure local key exists
         pub_path = Path(public_key_path)
         if not pub_path.is_file():
             raise ValueError(f"SSH public key not found at: {public_key_path}")
 
-        # Read local public key
         with open(public_key_path, "r") as f:
             local_key = " ".join(f.read().strip().split()[:2])
 
-        # Retrieve keypair from OpenStack (dict access, not attribute access)
         openstack_key_raw = keypair.public_key
         if openstack_key_raw is None:
             raise ValueError("OpenStack keypair does not contain 'public_key'")
@@ -1442,11 +1326,9 @@ class OpenstackBackend:
                 f"[Dry Run] Would create keypair '{keypair_name}'.",
             )
 
-        # Step: Upload the public key
         with open(Path(public_key_path), "r") as key_file:
             public_key = key_file.read()
 
-        # Check if the key already exists
         existing_key = conn.compute.find_keypair(keypair_name)
 
         if existing_key:
@@ -1484,8 +1366,6 @@ class OpenstackBackend:
                     " This keypair will be used to deploy the VM.",
                 )
             except openstack.exceptions.HttpException as ex:
-                # Something wrong creating the keypair.
-                # Nothing we can do here.
                 return (
                     KeyPairResult(False, False),
                     f"Failed to create keypair ({keypair_name}) due to: {ex}",
@@ -1510,7 +1390,6 @@ class OpenstackBackend:
                 f"[Dry Run] Would delete keypair '{keypair_name}'.",
             )
 
-        # Check if the keypair exists
         keypair = conn.compute.find_keypair(keypair_name)
 
         if not keypair:
@@ -1707,8 +1586,7 @@ class OpenstackBackend:
             # Manila exposes absolute limits (max/used) via GET /limits.
             limits = list(conn.shared_file_system.limits())
         except Exception as ex:
-            # The shared file system endpoint may be unavailable in some
-            # regions, so any failure here is non-fatal.
+            # Non-fatal: the SFS endpoint is unavailable in some regions.
             _LOGGER.warning(f"Could not fetch SFS quota: {ex}")
             return self._quota_result(None, None)
 

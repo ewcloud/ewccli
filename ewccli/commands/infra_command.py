@@ -51,7 +51,6 @@ console = Console()
 infra_context = click.make_pass_decorator(CommonBackendContext, ensure=True)
 
 
-# Command Group
 @click.group(name="infra")  # type: ignore[misc]
 @infra_context  # type: ignore[misc]
 @login_options
@@ -88,14 +87,12 @@ def list_server_table(servers: Dict[str, Any]) -> None:
         box=box.MINIMAL_DOUBLE_HEAD,
     )
 
-    # Add columns
     table.add_column("Name", style="cyan", no_wrap=True)
     table.add_column("Status", style="magenta")
     table.add_column("Networks", style="yellow")
     table.add_column("Keypair", style="red")
     table.add_column("Flavor", style="yellow")
 
-    # Add each server as a row
     for server_id, server_info in servers.items():
         name = str(server_info.get("name", ""))
         keypair = str(server_info.get("keypair", ""))
@@ -231,10 +228,6 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
         f"The server will be deployed on {federee} ({region}) side of the EWC."
     )
 
-    #####################################################################################
-    # Authenticate to Openstack
-    #####################################################################################
-
     if dry_run:
         console.print(
             Panel(
@@ -246,7 +239,6 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
         sys.exit(0)
 
     try:
-        # Step 1: Authenticate and initialize the OpenStack connection
         openstack_api = ctx.openstack_backend.connect(
             auth_url=auth.auth_url,
             application_credential_id=auth.application_credential_id,
@@ -297,7 +289,7 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
         normalized_image_name
     )
 
-    # If missing the mapping in the configuration is missing, so configuration file needs to be checked.
+    # A missing username mapping means the configuration needs fixing.
     if not username:
         console.print(
             Panel(
@@ -306,13 +298,11 @@ def create_cmd(  # noqa: CFQ001, CCR001, C901, CFQ002
                 style="red",
             )
         )
-        # Exit with a non-zero status
         sys.exit(1)
 
     if os_status_code != 0:
         raise ClickException(os_message)
     else:
-        # Build the message
         message = "[bold blue]🚀 Deployment Complete[/bold blue]\n"
         message += (
             f"[bold]{server_name}[/bold] server has been successfully deployed.\n\n"
@@ -356,7 +346,6 @@ def show_cmd(  # noqa: CCR001, C901
     federee = federee or ctx.cli_profile.federee
 
     try:
-        # Step 1: Authenticate and initialize the OpenStack connection
         openstack_api = ctx.openstack_backend.connect()
     except Exception as op_error:
         raise ClickException(
@@ -365,7 +354,6 @@ def show_cmd(  # noqa: CCR001, C901
         )
 
     try:
-        # Find the server info by name
         server_info = openstack_api.get_server(name_or_id=server_name)
     except Exception as e:
         raise ClickException(
@@ -405,10 +393,8 @@ def show_cmd(  # noqa: CCR001, C901
         # if att.get("delete_on_termination", False):
         #     continue
 
-        # Fetch real Cinder volume
         vol = openstack_api.block_storage.get_volume(vol_id)
 
-        # Extract mount point from Cinder volume
         device = None
         if vol.attachments:
             device = vol.attachments[0].get("device") or "unknown"
@@ -419,7 +405,6 @@ def show_cmd(  # noqa: CCR001, C901
         is_root_cinder = getattr(vol, "is_bootable", False)
 
         if is_root_nova and is_root_cinder:
-            # Root disk
             root_volume = f"{vol.name or vol.id} [{vol.size}] (mount: {device})"
             continue
 
@@ -455,7 +440,6 @@ def list_cmd(
     federee = federee or ctx.cli_profile.federee
 
     try:
-        # Step 1: Authenticate and initialize the OpenStack connection
         openstack_api = ctx.openstack_backend.connect()
     except Exception as op_error:
         raise ClickException(
@@ -615,18 +599,13 @@ def delete_cmd(
 
     opts = ServerDeleteOptions(dry_run=dry_run, force=force)
 
-    # Step 1: Authenticate and initialize the OpenStack connection
     openstack_api = _connect_for_delete(ctx, auth)
 
     server_name = os.getenv("EWC_CLI_OS_SERVER_NAME") or server_name
 
-    # Step 2: Fetch server_info
     server_info = _fetch_server_for_delete(openstack_api, server_name)
 
-    # get_server returns None (without raising) when the server does not
-    # exist. Without this guard, pre_delete_server would crash with
-    # "'NoneType' object has no attribute 'get'" (e.g. CI cleanup after a
-    # failed deploy that never created the VM).
+    # get_server returns None, without raising, when the server does not exist.
     if not server_info:
         _LOGGER.warning(
             f"Server '{server_name}' not found in Openstack; nothing to delete."
@@ -636,7 +615,6 @@ def delete_cmd(
     if not is_ewccli_managed(server_info) and not opts.force:
         raise ClickException(UNMANAGED_SERVER_DELETE_MESSAGE)
 
-    # Step 3: Run pre-delete steps
     _run_pre_delete_steps(
         openstack_backend=ctx.openstack_backend,
         openstack_api=openstack_api,
@@ -646,7 +624,6 @@ def delete_cmd(
         dry_run=opts.dry_run,
     )
 
-    # Step 4: Delete server
     _delete_server_on_openstack(
         openstack_backend=ctx.openstack_backend,
         openstack_api=openstack_api,
@@ -674,13 +651,7 @@ def pre_delete_server(  # noqa: C901, CCR001, CFQ004, CFQ001
 
     _LOGGER.info("Pre delete server steps starting...")
 
-    ############################################################
-    # Resolve machine IPs
-    ############################################################
-
-    # Servers in ERROR state (or not yet booted) have no addresses:
-    # there is no floating IP to detach, so skip IP resolution and
-    # continue with the rest of the pre-delete steps.
+    # Servers in ERROR state (or not yet booted) have no floating IP to detach.
     if not server_info.get("addresses"):
         _LOGGER.warning(
             f"Server {server_name} has no network addresses "
@@ -706,10 +677,6 @@ def pre_delete_server(  # noqa: C901, CCR001, CFQ004, CFQ001
                 f"[Pre delete server] internal_ip_machine {internal_ip_machine} is missing or empty",
             )
 
-    ############################################################
-    # Detach and release external IP (if present)
-    ############################################################
-
     if external_ip_machine:
         _LOGGER.info(
             f"Detaching external IP {external_ip_machine} from server {server_name}"
@@ -726,11 +693,6 @@ def pre_delete_server(  # noqa: C901, CCR001, CFQ004, CFQ001
 
         _LOGGER.info(message)
 
-    ############################################################
-    # Detach and delete extra volumes on the vm
-    ############################################################
-
-    # Get attached volumes from server_info
     attached_volumes = server_info.get("attached_volumes") or []
     attached_volume_ids = [v["id"] for v in attached_volumes]
 
@@ -741,7 +703,6 @@ def pre_delete_server(  # noqa: C901, CCR001, CFQ004, CFQ001
 
         volumes_to_process = []
 
-        # Fetch each volume object and filter by metadata
         for vol_id in attached_volume_ids:
             vol = openstack_api.block_storage.get_volume(vol_id)
 

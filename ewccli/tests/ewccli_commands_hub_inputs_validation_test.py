@@ -18,9 +18,6 @@ from ewccli.commands.hub.hub_command import check_missing_required_inputs
 from ewccli.commands.hub.hub_command import _decode_item_inputs
 
 
-# ---------------------
-# Pydantic Models for Tests
-# ---------------------
 
 
 class ItemSchemaEntry(BaseModel):
@@ -30,7 +27,6 @@ class ItemSchemaEntry(BaseModel):
     type: str
 
 
-# Realistic valid inputs
 @pytest.fixture
 def valid_inputs() -> dict:
     """Returns a valid set of IPA configuration inputs for testing."""
@@ -44,7 +40,6 @@ def valid_inputs() -> dict:
     }
 
 
-# Realistic schema
 @pytest.fixture
 def item_schema() -> list:
     """Returns a list of schema entries corresponding to the IPA inputs."""
@@ -59,9 +54,6 @@ def item_schema() -> list:
     return [e.model_dump() for e in entries]
 
 
-# -----------------------------
-# Tests
-# -----------------------------
 
 
 @pytest.mark.parametrize(
@@ -82,15 +74,11 @@ def test_invalid_inputs_return_error(item_schema, valid_inputs, field, value):
     invalid_data[field] = value
     result = validate_item_input_types(invalid_data, item_schema)
 
-    # The function should return a non-empty string containing the field name
     assert result != ""
     assert field in result
     assert "expected type" in result
 
 
-# ------------------------------------------------------------
-# Valid list and Optional inputs
-# ------------------------------------------------------------
 
 
 def test_list_of_strings_valid(item_schema, valid_inputs):
@@ -127,9 +115,6 @@ def test_none_parsed_inputs_returns_empty_string(item_schema):
     assert validate_item_input_types(None, item_schema) == ""
 
 
-# ------------------------------------------------------------
-# Literal parsing cases
-# ------------------------------------------------------------
 
 
 def test_unquoted_list_string_is_invalid():
@@ -146,7 +131,7 @@ def test_unquoted_list_string_is_invalid():
 
 def test_real_unquoted_list_failure():
     """``--item-input list_key=[a,b]`` arrives as the raw string "[a,b]" and is invalid."""
-    parsed_inputs = {"list_key": "[a,b]"}  # cannot literal_eval correctly
+    parsed_inputs = {"list_key": "[a,b]"}
     schema = [{"name": "list_key", "type": "List[str]"}]
 
     result = validate_item_input_types(parsed_inputs, schema)
@@ -167,11 +152,7 @@ def test_parsing_of_literal_eval_strings_fails_for_list():
     assert result != ""
 
 
-# ------------------------------------------------------------
-# Required inputs tests
-# ------------------------------------------------------------
 
-# Sample required inputs definition
 REQUIRED_INPUTS = [
     {"name": "ipa_client_hostname", "type": "str"},
     {"name": "ipa_domain", "type": "str"},
@@ -224,15 +205,12 @@ def test_prepare_missing_inputs_error_message():
     assert message == expected
 
 
-# -------------------------------------------------
-# NEW TESTS for empty values in the input variables
-# -------------------------------------------------
 
 
 def test_empty_string_value_is_accepted(item_schema, valid_inputs):
     """Ensure key="" is treated as valid (empty string), not an error."""
     modified = valid_inputs.copy()
-    modified["ipa_domain"] = ""  # empty string allowed
+    modified["ipa_domain"] = ""
 
     result = validate_item_input_types(modified, item_schema)
     assert result == ""
@@ -251,16 +229,13 @@ def test_empty_string_does_not_count_as_missing():
 
 def test_empty_string_after_literal_eval(item_schema, valid_inputs):
     parsed = valid_inputs.copy()
-    parsed["ipa_domain"] = ""  # Only change domain to empty string
+    parsed["ipa_domain"] = ""
 
     result = validate_item_input_types(parsed, item_schema)
 
     assert result == ""
 
 
-# ------------------------------------------------------------
-# Missing message formatting
-# ------------------------------------------------------------
 
 
 def test_prepare_missing_inputs_error_message():
@@ -271,9 +246,6 @@ def test_prepare_missing_inputs_error_message():
     )
 
 
-# ------------------------------------------------------------
-# EWC_CLI_ITEM_INPUTS environment variable parsing
-# ------------------------------------------------------------
 
 
 @pytest.fixture
@@ -371,7 +343,7 @@ def test_flags_still_work(item_inputs_command):
 
 
 def test_categorize_item_inputs_does_not_mutate_deploy_params():
-    """Regression: overwriting ctx.command.params broke a second invocation in-process."""
+    """Categorizing inputs must not overwrite command params, so repeated in-process runs work."""
     from ewccli.commands.hub.hub_command import (
         categorize_item_inputs,
         ewc_hub_command,
@@ -459,7 +431,7 @@ def test_supported_catalog_types_still_enforce_validation(type_expr, value):
 
 
 def test_missing_type_is_a_catalog_error_not_a_key_error():
-    """Regression: a missing 'type' key used to raise a bare KeyError."""
+    """A missing 'type' key raises a CatalogTypeError, not a bare KeyError."""
     with pytest.raises(CatalogTypeError, match="input 'foo' has no 'type'"):
         validate_item_input_types({"foo": "x"}, [{"name": "foo"}])
 
@@ -473,7 +445,7 @@ def test_missing_type_is_a_catalog_error_not_a_key_error():
     ],
 )
 def test_unusable_input_name_is_a_catalog_error_not_a_crash(name, message):
-    """Regression: these names crashed create_model or were never validated."""
+    """Names that would crash create_model or never be validated are catalog errors."""
     with pytest.raises(CatalogTypeError, match=message):
         validate_item_input_types({name: "x"}, [{"name": name, "type": "int"}])
 

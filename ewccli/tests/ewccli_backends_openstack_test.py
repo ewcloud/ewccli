@@ -72,14 +72,12 @@ def test_create_volumes_dry_run(backend, fake_conn):
 
 
 def test_create_volumes_success(backend, fake_conn):
-    # Mock create_volume → returns fake volume objects
     created = [
         make_volume("vol1", status="creating"),
         make_volume("vol2", status="creating"),
     ]
     fake_conn.block_storage.create_volume.side_effect = created
 
-    # Mock wait_for_status → returns ready volumes
     ready = [
         make_volume("vol1", status="available"),
         make_volume("vol2", status="available"),
@@ -99,7 +97,6 @@ def test_create_volumes_success(backend, fake_conn):
     assert vols[0].status == "available"
     assert "Successfully created" in msg
 
-    # Metadata merged correctly
     fake_conn.block_storage.create_volume.assert_any_call(
         size=10,
         name=ANY,
@@ -151,7 +148,6 @@ def test_delete_volumes_failure(backend, fake_conn):
     vol = make_volume("vol1", metadata={"ewccli": "true"})
     fake_conn.block_storage.volumes.return_value = [vol]
 
-    # First attempt fails, second attempt fails → error recorded
     fake_conn.block_storage.delete_volume.side_effect = Exception("boom")
 
     res, deleted, msg = backend.delete_volumes(

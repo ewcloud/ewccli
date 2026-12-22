@@ -65,7 +65,6 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
     os_network_name = "private"
     os_subnetwork_name = "private-subnet"
 
-    # --- Handle dynamic lookups ---
     if variable_name == "os_network_name" and federee == Federee.ECMWF.value:
         if openstack_api:
             networks = list(openstack_api.network.networks())
@@ -102,7 +101,6 @@ def get_hub_item_env_variable_value(  # noqa: CCR001, C901
             federee: dns_domain,
         }
 
-    # If not dynamic, return directly
     return hub_item_env_variables_map[variable_name][federee]
 
 
@@ -110,14 +108,11 @@ def check_github_repo_accessible(source: str) -> bool:
     """
     Check if a GitHub repository (full URL) exists and is publicly accessible.
     """
-    # Remove trailing .git if present
     if source.endswith(".git"):
         source = source[:-4]
 
-    # Normalize trailing slash
     source = source.rstrip("/")
 
-    # Build API URL
     api_url = source.replace("https://github.com/", "https://api.github.com/repos/")
 
     try:
@@ -242,9 +237,6 @@ def git_clone_item(
         different users deploying the same item version run the same code.
     :returns: Tuple of (return code, message).
     """
-    ########################################################################
-    # Prepare input for items
-    ########################################################################
     if dry_run:
         return 0, "Dry run: skipping git clone..."
 
@@ -252,20 +244,13 @@ def git_clone_item(
         return 1, "Invalid Git ref: expected a tag, branch or commit."
 
     _LOGGER.info("Git clone item...")
-    ########################################################################
-    # Git clone item to the correct path
-    ########################################################################
 
-    # Define the directory path for outputs
     dir_path = Path(command_path)
-
-    # Create the directory if it doesn't exist
     dir_path.mkdir(parents=True, exist_ok=True)
 
     repo_path = Path(f"{command_path}/{repo_name}")
 
     if force and repo_path.exists():
-        # Delete the folder and all its contents
         shutil.rmtree(repo_path)
 
     if not check_github_repo_accessible(source):
@@ -347,7 +332,7 @@ def _run_ansible_attempts(  # noqa: CFQ002
     ]
 
     max_attempts = 5
-    delay_seconds = 10  # wait between attempts
+    delay_seconds = 10
 
     for attempt in range(1, max_attempts + 1):
         _LOGGER.info(f"Running attempt {attempt}/{max_attempts}...")
@@ -371,7 +356,6 @@ def _run_ansible_attempts(  # noqa: CFQ002
         )
 
         if return_code == 0:
-            # Success
             _LOGGER.info(f"Attempt {attempt}/{max_attempts} succeeded.")
             return 0
 
@@ -403,12 +387,10 @@ def run_ansible_item(  # noqa: CFQ002
     if dry_run:
         return 0
 
-    # Install roles
     ansible_backend.install_ansible_roles(
         requirements_path=requirements_file_path, dry_run=dry_run
     )
 
-    # Create inventory file
     if not ip_machine:
         machine_ips = [""]
     else:
@@ -438,8 +420,8 @@ def run_ansible_item(  # noqa: CFQ002
 
     env = {
         # "ANSIBLE_PRIVATE_KEY_FILE": ssh_private_key_path,
-        "ANSIBLE_HOST_KEY_CHECKING": "False",  # Optional, disables host key prompt,
-        "ANSIBLE_PORT": "2222",  # <- Set SSH port globally
+        "ANSIBLE_HOST_KEY_CHECKING": "False",
+        "ANSIBLE_PORT": "2222",
         "ANSIBLE_PYTHON_INTERPRETER": "/usr/bin/python3",
         # "ANSIBLE_SSH_ARGS": "-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no",
     }
@@ -452,10 +434,7 @@ def run_ansible_item(  # noqa: CFQ002
     else:
         extra_vars = ""
 
-    # A freshly provisioned VM may need some time before sshd starts taking in
-    # traffic. Wait for it silently instead of letting Ansible fail loudly on
-    # the first attempts. An error is raised only when the business-defined
-    # SSH connection timeout is reached.
+    # Wait silently for sshd so Ansible does not fail loudly on a freshly provisioned VM.
     if ip_machine and not wait_for_ssh_ready(ip_machine):
         _LOGGER.error(
             f"❌ Could not reach {ip_machine}:{ewc_hub_config.SSH_PORT} within"

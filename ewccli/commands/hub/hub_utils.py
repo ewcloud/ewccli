@@ -97,15 +97,12 @@ def classify_source(source: str) -> str:
     """
     path = Path(source)
 
-    # 1. GitHub URL (only the HTTPS format supported by your check method)
     if is_github_https_url(source):
         return "github"
 
-    # 2. Local directory
     if path.exists() and path.is_dir() and any(path.iterdir()) and path.is_absolute():
         return "directory"
 
-    # 3. Unknown
     raise click.BadParameter(
         f"Source provided: {source} is not a valid GitHub repo URL"
         " or an absolute path to a local directory with content."
@@ -117,11 +114,9 @@ def is_github_https_url(source: str) -> bool:
     Detect ONLY HTTPS GitHub URLs that your check_github_repo_accessible()
     implementation can handle.
     """
-    # Strip .git if present
     if source.endswith(".git"):
         source = source[:-4]
 
-    # Normalize slashes
     source = source.rstrip("/")
 
     parsed = urlparse(source)

@@ -34,9 +34,6 @@ def runner():
     return CliRunner()
 
 
-# -----------------------------
-# VALID SSH KEY FIXTURES
-# -----------------------------
 @pytest.fixture
 def valid_private_key_pem() -> str:
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -65,15 +62,11 @@ def valid_public_key_openssh(valid_private_key_pem: str) -> str:
     ).decode("utf-8")
 
 
-# -----------------------------
-# Mock profile loader globally
-# -----------------------------
 @pytest.fixture(autouse=True)
 def mock_profile_loader(tmp_path, valid_private_key_pem, valid_public_key_openssh):
     pub_key = tmp_path / "id_rsa.pub"
     priv_key = tmp_path / "id_rsa"
 
-    # write VALID keys
     pub_key.write_text(valid_public_key_openssh)
     priv_key.write_text(valid_private_key_pem)
 
@@ -94,14 +87,9 @@ def mock_profile_loader(tmp_path, valid_private_key_pem, valid_public_key_openss
         yield mock_load
 
 
-# -----------------------------
-# Mock ctx.obj (CRITICAL)
-# -----------------------------
 @pytest.fixture(autouse=True)
 def mock_ctx_obj(monkeypatch, tmp_path):
-    # Hermetic catalogue: the hub group now refreshes the catalogue on every
-    # invocation, so tests must provide a file instead of relying on the
-    # network or on ~/.ewccli/items.yaml existing.
+    # The hub group refreshes the catalogue on every run, so provide a local one.
     catalog = tmp_path / "items.yaml"
     catalog.write_text(
         """
@@ -120,8 +108,7 @@ spec:
 """
     )
 
-    # Redirect the group's --path-to-catalog default (bound at import time)
-    # and the config path used for the "is default catalogue" check.
+    # The --path-to-catalog default is bound at import time, so patch it and the config path.
     from ewccli.commands.hub.hub_command import ewc_hub_command
 
     # A stray env var would override the option default.
@@ -144,16 +131,13 @@ spec:
         yield
 
 
-# -----------------------------
-# CLI tests
-# -----------------------------
 def test_deploy_help(runner):
     result = runner.invoke(cli, ["hub", "deploy", "--help"])
     assert result.exit_code == 0
 
 
 def test_hub_list_force_reloads_catalog(runner):
-    """Regression: `hub list --force` must reload the catalogue after re-downloading."""
+    """`hub list --force` must reload the catalogue after re-downloading."""
     stale_items = {"old-item": {"version": "1.0.0"}}
     fresh_items = {"new-item": {"version": "2.0.0"}}
 
@@ -170,20 +154,16 @@ def test_hub_list_force_reloads_catalog(runner):
     assert result.exit_code == 0
     # The catalogue is loaded twice: once by the group, once after re-download.
     assert m_load.call_count == 2
-    # The re-download must be forced.
     m_download.assert_called_with(force=True)
-    # The table must show the freshly downloaded catalogue, not the stale one.
     m_table.assert_called_with(hub_items=fresh_items)
 
 
 def test_deploy_dry_run_minimal(runner):
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
 
-        # Generate a real SSH keypair
         subprocess.run(
             ["ssh-keygen", "-t", "rsa", "-b", "2048", "-f", str(priv), "-N", ""],
             check=True,

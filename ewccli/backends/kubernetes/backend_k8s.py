@@ -225,7 +225,6 @@ class KubernetesBackend:
             )
         except ApiException as e:
             err_body = json.loads(e.body)
-            # handle AlreadyExists (409) similarly to Validation (422)
             if err_body.get("code") == 409 or err_body.get("reason") == "AlreadyExists":
                 resource_name = body.get("metadata", {}).get("name", "<unknown>")
                 _LOGGER.error(
@@ -233,7 +232,6 @@ class KubernetesBackend:
                 )
                 return {}
             elif err_body.get("code") == 422:
-                # Parse and format Kubernetes validation errors
                 try:
                     err_body = json.loads(e.body)
                     _LOGGER.error("❌ Validation failed:")
@@ -269,7 +267,6 @@ class KubernetesBackend:
                 )
                 return {}
             else:
-                # Generic API error -> compact output
                 _LOGGER.error(
                     f"[{e.status}] Kubernetes API error: {e.reason}\n{e.body}",
                 )
@@ -298,7 +295,6 @@ class KubernetesBackend:
             group = crd.spec.group
             plural = crd.spec.names.plural
 
-            # Get first served version (or fallback to first version)
             version = next(
                 (v.name for v in crd.spec.versions if v.served),
                 crd.spec.versions[0].name,

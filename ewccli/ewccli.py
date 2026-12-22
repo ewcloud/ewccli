@@ -15,10 +15,8 @@ import rich_click as click
 from ewccli import __title__
 from ewccli.commands.login_command import init_command, init_options
 
-# Multiple backends
 from ewccli.commands.hub.hub_command import ewc_hub_command
 
-# Openstack backend
 from ewccli.commands.infra_command import ewc_infra_command
 from ewccli.commands.quota_command import ewc_quota_command
 
@@ -96,7 +94,6 @@ def version_cmd() -> None:
     click.echo(get_version())
 
 
-# Register subcommands
 cli.add_command(ewc_hub_command)
 cli.add_command(ewc_infra_command)
 cli.add_command(ewc_quota_command)

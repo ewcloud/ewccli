@@ -50,7 +50,7 @@ def test_supported_declarations(type_expr, expected):
 @pytest.mark.parametrize(
     "type_expr",
     [
-        # Dropped from the allowlist: not producible from YAML input, or misleading.
+        # Not producible from YAML input, or misleading.
         "bytes",
         "set",
         "Set[int]",

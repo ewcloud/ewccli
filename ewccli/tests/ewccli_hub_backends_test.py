@@ -74,7 +74,6 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     """Even when the clone is skipped, the repo must be brought to the ref."""
     out = tmp_path / "out"
 
-    # First run: clone at ref
     rc, _ = git_clone_item(
         source=f"file://{local_repo}",
         repo_name="itemrepo",
@@ -83,9 +82,7 @@ def test_existing_clone_still_checks_out_ref(local_repo, tmp_path):
     )
     assert rc == 0
 
-    # Simulate new commits landing on main after the clone.
-    # The clone does not inherit the source repo's local git config, and CI
-    # runners may have no global identity, so pass it inline.
+    # Commit on main after the clone; pass an inline identity since CI runners may lack one.
     repo = out / "itemrepo"
     (repo / "f.txt").write_text("v3-even-later")
     subprocess.run(

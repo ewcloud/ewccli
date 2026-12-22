@@ -46,7 +46,6 @@ class AnsibleBackend:
             host or "N/A",
         )
 
-        # --- typed event handler ---
         def _handle_event(event: Dict[str, Any]) -> None:
             stdout = event.get("stdout")
             if stdout:
@@ -57,13 +56,7 @@ class AnsibleBackend:
                 _LOGGER.error(msg)
 
         run_args = dict(  # noqa: C408
-            # Note:
-            # The 'private_data_dir' parameter in ansible_runner becomes the base directory
-            # for execution. Any relative paths in the cmdline (e.g., playbooks, inventories)
-            # are resolved relative to this directory, not the current working directory
-            # of the Python script. To avoid file-not-found errors, either:
-            #   1) Pass absolute paths in the cmdline, or
-            #   2) Make private_data_dir the root containing your playbook/inventory.
+            # Relative paths in cmdline resolve against private_data_dir, not the CWD.
             private_data_dir=working_directory_path,
             envvars=env,
             cmdline=cmdline,
@@ -77,25 +70,21 @@ class AnsibleBackend:
         if extra_vars:
             command_args.extend(["--extra-vars", extra_vars])
 
-        # Runner parses the args file with shlex.split; preserve each argument,
-        # including JSON containing apostrophes and paths containing spaces.
+        # Runner parses the args file with shlex.split, so each argument must be quoted.
         command = shlex.join(command_args)
 
         if not os.path.exists(args_path):
             with open(args_path, "w") as f:
                 f.write(command)
 
-        # json_mode=True if enabled print all logs.
         thread, runner = ansible_runner.run_async(json_mode=False, **run_args)
 
-        # Wait for the background thread to finish
         thread.join()
 
-        # Once done, remove the artifacts repository and env file
         if os.path.exists(args_path):
             os.remove(args_path)
 
-        # artifacts keep all logs, remove it, but readd it if you want to debug
+        # Artifacts hold the full run logs; keep them when debugging.
         for repo_name in ["env", "artifacts"]:
             repo_path = os.path.join(working_directory_path, repo_name)
             if os.path.exists(repo_path):
@@ -104,7 +93,6 @@ class AnsibleBackend:
             else:
                 _LOGGER.debug(f"Folder does not exist: {repo_path}")
 
-        # mypy fix: runner.rc is Any → cast to int
         return int(runner.rc)
 
     def run_ansible(  # noqa: CFQ002

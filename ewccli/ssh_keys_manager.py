@@ -41,10 +41,6 @@ class SSHKeyManager:
     def __init__(self, repo_path: Path = ewc_hub_config.EWC_CLI_HUB_SSH_REPO_PATH):
         self.repo_path = Path(repo_path)
 
-    # ------------------------------------------------------------------
-    # Decoding
-    # ------------------------------------------------------------------
-
     def load_private_encoded(self, encoded: Optional[str]) -> str:
         """
         Decode a base64‑encoded private key; raise SSHKeyError if missing or invalid.
@@ -68,10 +64,6 @@ class SSHKeyManager:
             return base64.b64decode(encoded).decode("utf-8")
         except Exception as exc:
             raise SSHKeyError(f"Failed to decode public key: {exc}") from exc
-
-    # ------------------------------------------------------------------
-    # Verification
-    # ------------------------------------------------------------------
 
     def verify_private(self, private_key: str) -> None:
         """
@@ -156,10 +148,6 @@ class SSHKeyManager:
         if missing:
             raise SSHKeyError(missing_msg)
 
-    # ------------------------------------------------------------------
-    # Saving
-    # ------------------------------------------------------------------
-
     def save_key(self, key: str, path: Path) -> None:
         """
         Save a key to disk with secure permissions.
@@ -185,13 +173,11 @@ class SSHKeyManager:
         public_written = False
         private_written = False
 
-        # PUBLIC
         if ssh_public_encoded:
             public_key = self.load_public_encoded(ssh_public_encoded)
             self.save_key(public_key, ssh_public_key_path)
             public_written = True
 
-        # PRIVATE
         if ssh_private_encoded:
             private_key = self.load_private_encoded(ssh_private_encoded)
             self.verify_private(private_key)
@@ -199,10 +185,6 @@ class SSHKeyManager:
             private_written = True
 
         return public_written, private_written
-
-    # ------------------------------------------------------------------
-    # Generation
-    # ------------------------------------------------------------------
 
     def generate_keypair(self, profile_name: str) -> Tuple[Path, Path]:
         """

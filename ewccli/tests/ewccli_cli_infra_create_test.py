@@ -136,7 +136,6 @@ def test_create_help(runner):
 
 def test_create_dry_run(runner):
 
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"
@@ -199,7 +198,6 @@ def test_create_ssh_flags_removed(
 ):
 
     
-    # Create temporary directory for SSH keys
     with tempfile.TemporaryDirectory() as tmpdir:
         priv = Path(tmpdir) / "id_rsa"
         pub = Path(tmpdir) / "id_rsa.pub"

@@ -20,11 +20,9 @@ def get_status_from_conditions(conditions: List[Dict[str, Any]]) -> Any:
     """
     if not conditions:
         return "N/A"
-    # Try to find Ready condition first
     ready = next((c for c in conditions if c.get("type") == "Ready"), None)
     if ready:
         return f"{ready.get('type')}: {ready.get('status')}"
-    # Otherwise fallback to first condition
     first = conditions[0]
     return f"{first.get('type')}: {first.get('status')}"
 
@@ -39,17 +37,14 @@ def get_reason_from_conditions(conditions: List[Dict[str, Any]]) -> Any:
     if not conditions:
         return "N/A"
 
-    # 1. Check if 'Ready' condition exists and has a reason
     ready = next((c for c in conditions if c.get("type") == "Ready"), None)
     if ready and ready.get("reason"):
         return ready["reason"]
 
-    # 2. Look for first condition with status 'False'
     failed = next(
         (c for c in conditions if c.get("status") == "False" and c.get("reason")), None
     )
     if failed:
         return failed["reason"]
 
-    # 3. Fallback to first condition's reason
     return conditions[0].get("reason", "N/A")
