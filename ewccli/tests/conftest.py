@@ -26,3 +26,14 @@ def temp_profiles(tmp_path, monkeypatch):
     monkeypatch.setattr(
         ewc_hub_config, "EWC_CLI_PROFILES_PATH", tmp_path / "profiles"
     )
+
+@pytest.fixture(autouse=True)
+def temp_outputs(tmp_path, monkeypatch):
+    """Redirect the deployment outputs (clones, ansible-runner directories).
+
+    Keeps tests that reach the clone or Ansible steps from writing into the
+    real ``~/.ewccli/outputs``. Tests needing a specific root patch it again.
+    """
+    monkeypatch.setattr(
+        ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", tmp_path / "ewccli-outputs"
+    )
