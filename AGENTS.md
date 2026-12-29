@@ -1,8 +1,8 @@
-# EWCCLI agent guide 
+# EWCCLI agent guide
 
 ## Overview
 
-`ewccli` is the European Weather Cloud (EWC) CLI, installed as the `ewc` command (entry point `ewccli.ewccli:cli`). It provisions OpenStack VMs on EWC sites (ECMWF and EUMETSAT federees) and deploys EWC Community Hub "Items" onto them, those annotated EWCCLI-compatible and belonging to the Ansible technology. 
+`ewccli` is the European Weather Cloud (EWC) CLI, installed as the `ewc` command (entry point `ewccli.ewccli:cli`). It provisions OpenStack VMs on EWC sites (ECMWF and EUMETSAT federees) and deploys EWC Community Hub "Items" onto them, those annotated EWCCLI-compatible and belonging to the Ansible technology.
 It can also interact with OpenStack infrastructure resources like security groups, keypairs and volumes directly, not just VMs.
 In the future, the CLI ought to support Items belonging to the Terraform technology, which include their own deployment manifest and can modify many more OpenStack resources.
 Only Ubuntu with Python 3.10-3.15 are officially supported.
@@ -33,7 +33,7 @@ Tests live in `ewccli/tests/` and are named `*_test.py` (one exception: `test_dn
 - **`hub` command (`commands/hub/`)**:
   1. The group callback downloads the catalog (`items.yaml` from the ewc-community-hub GitHub repo) to `~/.ewccli/items.yaml` (`utils.download_items`). `--path-to-catalog` or `EWC_CLI_PATH_TO_CATALOGUE` can point to a local catalog instead.
   2. Only items whose annotations mark them as deployable and EWCCLI-compatible are offered (`hub_utils.verify_item_is_deployable`).
-  3. `deploy` then: validates the user's `--item-inputs` against the item's `values.inputSpec` (built into a dynamic pydantic model), clones the item source into `~/.ewccli/outputs/<item>-<version>` (git URL or local path, see `classify_source`), creates the VM through `commons_infra`, optionally waits for DNS, and runs the item's playbook (`hub_backends.run_ansible_playbook_item` -> `backends/ansible/backend_ansible.py`, built on `ansible-runner`).
+  3. `deploy` then: validates the user's `--item-inputs` against the item's `values.inputSpec` (built into a dynamic pydantic model), clones the item source into `~/.ewccli/outputs/<item>-<version>` (git URL or local path, see `classify_source`), creates the VM through `commons_infra`, optionally waits for DNS, and runs the item's playbook (`hub_backends.run_ansible_playbook_item` -> `backends/ansible/backend_ansible.py`, built on `ansible-runner`). An optional `--jumphost` (IP address or hostname) makes Ansible reach the VM's internal IP through an SSH ProxyCommand that authenticates to that jumphost with the profile SSH key, and waits for the target SSH endpoint through it before running.
   4. Federee-specific Ansible variables come from `HUB_ENV_VARIABLES_MAP` in `hub_backends.py`.
 - **Backends (`backends/`)**: thin wrappers around the external systems. `openstack/backend_ostack.py` (`OpenstackBackend`, using openstacksdk) is used by `hub` and `infra`, `ansible/` is used by `hub`, and `kubernetes/` is WIP.
 
@@ -68,7 +68,7 @@ The item metadata schema (`values.inputSpec`, `osImageName`, `osSecurityGroups`,
 - Pushing to the upstream is by default not allowed, unless otherwise requested.
 - Branches that include coding agents commits require manual PR creation and test triggering by the `ewccli` maintainer team.
 - Do not reference GitHub issues, PRs, tasks or "regressions" in code or tests: no section-title comments or banners (e.g. `# --- External IP (issue #220) ---`), no issue numbers in docstrings or comments, and no test names like `test_issue_259_*`. Name and describe tests by the behaviour they check; issue references belong in commit messages and PR descriptions.
-- Available GitHub workflows run unittest and end-to-end tests for supported Ansible Items. 
-- End-to-end tests are not supposed or allowed to run from any runtime other than that of GitHub shared-runner, mainly because OpenStack credentials to the sandbox tenancy are ingested as GitHub Actions 
+- Available GitHub workflows run unittest and end-to-end tests for supported Ansible Items.
+- End-to-end tests are not supposed or allowed to run from any runtime other than that of GitHub shared-runner, mainly because OpenStack credentials to the sandbox tenancy are ingested as GitHub Actions
 - The EWCCLI maintainer team is the only allowed and responsible for end-to-end tests run, and feedback to the contributors (i.e. end-to-end tests failure logs).
 - When a change alters the commands, architecture or conventions described here, update `AGENTS.md` in the same change. `CLAUDE.md` is a symlink to this file, so keep it that way rather than duplicating content.

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 import rich_click as click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from click import ClickException, Context, Parameter
 from pydantic import ValidationError
@@ -35,7 +36,6 @@ from ewccli.commands.commons import openstack_optional_options
 from ewccli.commands.commons import list_items_table
 from ewccli.commands.commons import is_ewccli_compatible
 from ewccli.commands.commons import show_item_table
-from ewccli.commands.commons import default_username
 from ewccli.commands.commons import openstack_error_hint
 from ewccli.commands.commons import build_dns_record_name
 from ewccli.commands.commons import wait_for_dns_record
@@ -44,6 +44,8 @@ from ewccli.commands.commons_infra import create_server_command
 from ewccli.commands.commons_infra import check_user_ssh_keys
 from ewccli.commands.commons_infra import CreateServerInputs
 from ewccli.commands.hub.hub_backends import git_clone_item
+from ewccli.commands.hub.hub_backends import normalize_ssh_host
+from ewccli.commands.hub.hub_backends import ssh_command_via_jumphost
 from ewccli.commands.hub.hub_backends import run_ansible_playbook_item
 from ewccli.commands.hub.hub_backends import get_hub_item_env_variable_value
 from ewccli.commands.hub.hub_backends import HUB_ENV_VARIABLES_MAP
@@ -414,6 +416,22 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
     return value
 
 
+def _validate_jumphost(
+    ctx: click.Context,
+    param: click.Parameter,
+    value: Optional[str],
+) -> Optional[str]:
+    """Validate that the jumphost option is an IP address or hostname."""
+    if value is None:
+        return None
+    try:
+        return normalize_ssh_host(value)
+    except ValueError:
+        raise click.BadParameter(
+            f"'{value}' is not a valid IP address or hostname.", ctx=ctx, param=param
+        ) from None
+
+
 @ewc_hub_command.command("deploy")  # type: ignore[misc]
 @openstack_optional_options(hub_item=True)
 @click.option(  # type: ignore[misc]
@@ -454,6 +472,19 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
     default=False,
     help="Force item recreation operation.",
 )
+@click.option(  # type: ignore[misc]
+    "--jumphost",
+    envvar="EWC_CLI_JUMPHOST",
+    required=False,
+    default=None,
+    type=str,
+    callback=_validate_jumphost,
+    help=(
+        "IP address or hostname of an SSH jumphost used only to run the Ansible "
+        "playbook. The jumphost is reached with the item image user and the "
+        "profile SSH key, and Ansible connects to the VM's internal IP through it."
+    ),
+)
 @click.argument(  # type: ignore[misc]
     "item",
     type=str,
@@ -472,6 +503,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     image_name: Optional[str] = None,
     flavour_name: Optional[str] = None,
     external_ip: Optional[bool] = None,
+    jumphost: Optional[str] = None,
     networks: Optional[Tuple[str, str]] = None,
     security_groups: Optional[Tuple[str, str]] = None,
     root_volume: int = ewc_hub_config.ROOT_VOLUME_DEFAULT_SIZE,
@@ -910,6 +942,14 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             # Exit with a non-zero status
             sys.exit(1)
 
+        if jumphost:
+            _LOGGER.info(f"Using jumphost {jumphost} to run Ansible.")
+            ansible_ip_machine = internal_ip_machine or external_ip_machine
+        else:
+            ansible_ip_machine = (
+                external_ip_machine if external_ip_machine else internal_ip_machine
+            )
+
         ansible_status_code, ansible_message = run_ansible_playbook_item(
             item=item,
             item_inputs=item_inputs,
@@ -918,11 +958,10 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             main_file_path=main_file_path,
             requirements_file_path=requirements_file_path,
             working_directory_path=working_directory_path,
-            ip_machine=(
-                external_ip_machine if external_ip_machine else internal_ip_machine
-            ),
+            ip_machine=ansible_ip_machine,
             ssh_private_key_path=str(ssh_private_key_path),
             dry_run=dry_run,
+            jumphost=jumphost,
         )
 
         if os_status_code != 0:
@@ -946,6 +985,9 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                         "[bold yellow]External IP already present[/bold yellow]\n"
                     )
                 message += f"{initial_message_ip}"
+            if jumphost:
+                message += "You can log in to the VM through the jumphost with:\n\n"
+            elif not effective_external_ip:
                 message += "You can log in to the VM from another machine in your tenancy with:\n\n"
             else:
                 message += (
@@ -953,14 +995,22 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                     "You can log in to the VM using:\n\n"
                 )
 
-            current_user = default_username()
-            message += (
-                f"[bold green]ssh -i [underline]{ssh_private_key_path}[/underline]"
-                f" {username}@{external_ip_machine if external_ip_machine else internal_ip_machine}[/bold green]\n\n"
-                "Alternatively, if your machine is enrolled to the same IPA domain of your current machine,"
-                " and you are in the same network, you can use the hostname directly:\n\n"
-                f"[bold green]ssh {current_user}@{server_name}[/bold green]"
-            )
+            if jumphost:
+                login_command = ssh_command_via_jumphost(
+                    target_ip=ansible_ip_machine
+                    or internal_ip_machine
+                    or external_ip_machine,
+                    jumphost=jumphost,
+                    username=username,
+                    ssh_private_key_path=str(ssh_private_key_path),
+                )
+                message += f"[bold green]{escape(login_command)}[/bold green]\n\n"
+            else:
+                login_host = external_ip_machine or internal_ip_machine
+                message += (
+                    f"[bold green]ssh -i [underline]{ssh_private_key_path}[/underline]"
+                    f" {username}@{login_host}[/bold green]\n\n"
+                )
             console.print(message)
 
     elif (

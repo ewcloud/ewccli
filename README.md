@@ -274,6 +274,7 @@ useful in CI jobs and scripts.
 | `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
 | `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
 | `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
+| `--jumphost` | `EWC_CLI_JUMPHOST` | `hub deploy` | Runs the item Ansible playbook through an SSH jumphost at this IP address or hostname, connecting to the VM's internal IP. |
 | `--networks`, `-n` | `EWC_CLI_OPENSTACK_NETWORKS` | `hub deploy`, `infra create` | Selects OpenStack networks. |
 | `--security-groups`, `-sg` | `EWC_CLI_OPENSTACK_SECURITY_GROUPS` | `hub deploy`, `infra create` | Overrides the catalog `values.osSecurityGroups`. |
 | `--keypair-name`, `-kp` | `EWC_CLI_OPENSTACK_KEYPAIR_NAME` | `hub deploy`, `infra create` | Selects the OpenStack keypair (default: `<user>-ewccli-keypair`). |
@@ -336,6 +337,9 @@ ewc hub deploy ecmwf-data-flavour --server-name TOTO --external-ip
 
 # Explicitly keep a VM private, even if the catalog requests a public IP
 ewc hub deploy my-item --no-external-ip
+
+# Run Ansible through an existing VM or load-balanced host as a jumphost
+ewc hub deploy my-item --no-external-ip --jumphost jumphost.example.org
 
 # The same setting via environment variable (an explicit CLI flag still wins)
 EWC_CLI_EXTERNAL_IP=true ewc hub deploy ecmwf-data-flavour --server-name TOTO

@@ -15,3 +15,7 @@ report.xml
 **/.local
 CHANGELOG_UNRELEASED.md
 conda-bld/
+ANNOUNCEMENT.md
+IMPROVEMENT.md
+issues-to-open/
+test-items/
