@@ -19,6 +19,7 @@ from ewccli.profile import ProfileStore
 from ewccli.ewccli import cli
 from ewccli.enums import Federee, Region
 from ewccli.configuration import config as ewc_hub_config
+from ewccli.backends.openstack.backend_ostack import ExternalIPResult
 
 
 class FakeProfile(SimpleNamespace):
@@ -764,6 +765,254 @@ def test_hub_deploy_explicit_flag_beats_env_var(
 
     assert result.exit_code == 0, result.output
     assert server_inputs.external_ip is expected
+
+
+# -----------------------------
+# Temporary external IP
+# -----------------------------
+@pytest.fixture
+def hub_deploy_temporary_ip(runner, tmp_path, monkeypatch):
+    """Run ``hub deploy`` with mocked OpenStack/Ansible for temporary IP tests."""
+    monkeypatch.delenv("EWC_CLI_EXTERNAL_IP", raising=False)
+    monkeypatch.delenv("EWC_CLI_TEMPORARY_EXTERNAL_IP", raising=False)
+
+    source_dir = tmp_path / "item-source"
+    source_dir.mkdir()
+    (source_dir / "playbook.yml").write_text("---\n")
+
+    item = {
+        "version": "1.0.0",
+        "description": "Test item for temporary external IP",
+        "sources": [str(source_dir)],
+        "annotations": {
+            "others": "EWCCLI-compatible",
+            "technology": "Ansible Playbook",
+        },
+        "values": {
+            "inputSpec": [],
+            "osImageName": "Ubuntu-22.04",
+            "pathToMainFile": "playbook.yml",
+        },
+        "ewccli": {},
+    }
+
+    with (
+        patch("ewccli.commands.hub.hub_command.load_hub_items") as mock_load,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as mock_backend,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as mock_create,
+        patch(
+            "ewccli.commands.hub.hub_command.run_ansible_playbook_item"
+        ) as mock_ansible,
+    ):
+        mock_load.return_value = {"test-item": item}
+        backend = mock_backend.return_value
+        backend.connect.return_value = MagicMock()
+        backend.add_external_ip.return_value = (
+            ExternalIPResult(True, True),
+            "Temporary external IP attached",
+            "198.51.100.10",
+        )
+        backend.remove_external_ip.return_value = (
+            ExternalIPResult(True, True),
+            "Temporary external IP removed",
+        )
+        mock_ansible.return_value = (0, "OK")
+
+        def run(
+            *,
+            catalog_external_ip=_CATALOG_KEY_UNSET,
+            args=(),
+            env=None,
+            existing_external_ip=None,
+            add_result=None,
+            remove_result=None,
+            ansible_result=(0, "OK"),
+            ansible_side_effect=None,
+        ):
+            if catalog_external_ip is _CATALOG_KEY_UNSET:
+                item["ewccli"] = {}
+            else:
+                item["ewccli"] = {"externalIP": catalog_external_ip}
+
+            mock_create.return_value = (
+                0,
+                "OK",
+                {
+                    "internal_ip_machine": "10.0.0.5",
+                    "external_ip_machine": existing_external_ip,
+                    "normalized_image_name": "Ubuntu-22.04",
+                    "server_info": {"id": "server-id", "name": "test-item"},
+                },
+            )
+            if add_result is not None:
+                backend.add_external_ip.return_value = add_result
+            if remove_result is not None:
+                backend.remove_external_ip.return_value = remove_result
+            mock_ansible.return_value = ansible_result
+            mock_ansible.side_effect = ansible_side_effect
+
+            result = runner.invoke(
+                cli, ["hub", "deploy", "test-item", *args], env=env or {}
+            )
+            server_inputs = (
+                mock_create.call_args.kwargs["server_inputs"]
+                if mock_create.call_args
+                else None
+            )
+            mocks = SimpleNamespace(
+                backend=backend,
+                create=mock_create,
+                ansible=mock_ansible,
+            )
+            return result, server_inputs, mocks
+
+        yield run
+
+
+def test_hub_deploy_help_exposes_temporary_external_ip_flag(runner):
+    result = runner.invoke(cli, ["hub", "deploy", "--help"])
+
+    assert result.exit_code == 0
+    assert "--temporary-external-ip" in result.output
+
+
+def test_temporary_external_ip_is_removed_after_ansible(hub_deploy_temporary_ip):
+    result, server_inputs, mocks = hub_deploy_temporary_ip(
+        args=("--temporary-external-ip",)
+    )
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is False
+    assert server_inputs.temporary_external_ip is True
+    mocks.backend.add_external_ip.assert_called_once()
+    assert mocks.backend.add_external_ip.call_args.kwargs["federee"] == (
+        Federee.EUMETSAT.value
+    )
+    assert mocks.ansible.call_args.kwargs["ip_machine"] == "198.51.100.10"
+    mocks.backend.remove_external_ip.assert_called_once()
+    assert (
+        mocks.backend.remove_external_ip.call_args.kwargs["external_ip"]
+        == "198.51.100.10"
+    )
+    assert "Temporary external IP removed" in result.output
+    assert "ssh -i" in result.output
+    assert "ubuntu@10.0.0.5" in result.output
+
+
+def test_temporary_external_ip_overrides_catalog_external_ip(
+    hub_deploy_temporary_ip,
+):
+    result, server_inputs, mocks = hub_deploy_temporary_ip(
+        catalog_external_ip=True,
+        args=("--temporary-external-ip",),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.external_ip is False
+    assert server_inputs.temporary_external_ip is True
+    assert "takes precedence" in result.output
+    mocks.backend.add_external_ip.assert_called_once()
+
+
+def test_temporary_external_ip_can_be_enabled_by_env_var(
+    hub_deploy_temporary_ip,
+):
+    result, server_inputs, mocks = hub_deploy_temporary_ip(
+        env={"EWC_CLI_TEMPORARY_EXTERNAL_IP": "true"}
+    )
+
+    assert result.exit_code == 0, result.output
+    assert server_inputs.temporary_external_ip is True
+    mocks.backend.add_external_ip.assert_called_once()
+
+
+def test_temporary_external_ip_cleaned_up_when_ansible_fails(
+    hub_deploy_temporary_ip,
+):
+    result, _, mocks = hub_deploy_temporary_ip(
+        args=("--temporary-external-ip",),
+        ansible_result=(1, "Ansible failed"),
+    )
+
+    assert result.exit_code == 1
+    assert "Ansible failed" in result.output
+    mocks.backend.remove_external_ip.assert_called_once()
+    assert (
+        mocks.backend.remove_external_ip.call_args.kwargs["external_ip"]
+        == "198.51.100.10"
+    )
+
+
+def test_temporary_external_ip_cleaned_up_when_ansible_raises(
+    hub_deploy_temporary_ip,
+):
+    result, _, mocks = hub_deploy_temporary_ip(
+        args=("--temporary-external-ip",),
+        ansible_side_effect=RuntimeError("ansible crashed"),
+    )
+
+    assert isinstance(result.exception, RuntimeError)
+    assert "ansible crashed" in str(result.exception)
+    mocks.backend.remove_external_ip.assert_called_once()
+
+
+def test_temporary_external_ip_reuses_existing_external_ip(
+    hub_deploy_temporary_ip,
+):
+    result, _, mocks = hub_deploy_temporary_ip(
+        args=("--temporary-external-ip",),
+        existing_external_ip="203.0.113.9",
+    )
+
+    assert result.exit_code == 0, result.output
+    mocks.backend.add_external_ip.assert_not_called()
+    mocks.backend.remove_external_ip.assert_not_called()
+    assert mocks.ansible.call_args.kwargs["ip_machine"] == "203.0.113.9"
+    assert "External IP already present" in result.output
+
+
+def test_temporary_external_ip_conflicts_with_external_ip(
+    hub_deploy_temporary_ip,
+):
+    result, server_inputs, mocks = hub_deploy_temporary_ip(
+        args=("--external-ip", "--temporary-external-ip")
+    )
+
+    assert result.exit_code != 0
+    assert "--temporary-external-ip cannot be combined with --external-ip" in (
+        result.output
+    )
+    assert server_inputs is None
+    mocks.create.assert_not_called()
+    mocks.ansible.assert_not_called()
+
+
+def test_temporary_external_ip_attach_failure_stops_ansible(
+    hub_deploy_temporary_ip,
+):
+    result, _, mocks = hub_deploy_temporary_ip(
+        args=("--temporary-external-ip",),
+        add_result=(ExternalIPResult(False, False), "no quota", None),
+    )
+
+    assert result.exit_code == 1
+    assert "no quota" in result.output
+    mocks.ansible.assert_not_called()
+    mocks.backend.remove_external_ip.assert_not_called()
+
+
+def test_temporary_external_ip_cleanup_failure_is_reported(
+    hub_deploy_temporary_ip,
+):
+    result, _, mocks = hub_deploy_temporary_ip(
+        args=("--temporary-external-ip",),
+        remove_result=(ExternalIPResult(False, False), "detach failed"),
+    )
+
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert "removed: detach failed" in output
+    mocks.ansible.assert_called_once()
 
 
 @pytest.mark.parametrize("version", ["1.0.0", "release/v1", "x/../../victim", "..\\victim"])

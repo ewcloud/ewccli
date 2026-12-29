@@ -1161,16 +1161,36 @@ class OpenstackBackend:
         server: Server,
         external_ip: str,
     ) -> Tuple[ExternalIPResult, str]:
-        """Detach and release external IP from the machine."""
+        """Detach and release the given external IP from the machine.
+
+        Only the floating IP matching ``external_ip`` is detached and released,
+        so a server with several ports or floating IPs never loses another
+        address.
+
+        :param conn: The OpenStack connection.
+        :param server: Server object.
+        :param external_ip: Floating IP address to detach and release.
+        :returns: Tuple of result and message.
+        """
         try:
             ports = list(conn.network.ports(device_id=server.id))
-            server_port = ports[0]
+            if not ports:
+                raise ValueError(f"No port found for server {server.name}.")
 
-            floating_ips = list(conn.network.ips(port_id=server_port.id))
-            fip = floating_ips[0]
+            matching_fips = [
+                candidate
+                for port in ports
+                for candidate in conn.network.ips(port_id=port.id)
+                if candidate.floating_ip_address == external_ip
+            ]
+            fip = next(iter(matching_fips), None)
+            if fip is None:
+                raise ValueError(
+                    f"Floating IP ({external_ip}) is not associated with server {server.name}."
+                )
 
             _LOGGER.debug(
-                f"Found floating IP {fip.floating_ip_address} on port {server_port.id}"
+                f"Found floating IP {fip.floating_ip_address} on port {fip.port_id}"
             )
 
             # 1. Detach floating IP from the port

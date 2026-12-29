@@ -414,6 +414,64 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
     return value
 
 
+def _floating_ip_address(floating_ip: Any) -> Optional[str]:
+    """Return the address of a floating IP object or value."""
+    if isinstance(floating_ip, str):
+        return floating_ip
+    return getattr(floating_ip, "floating_ip_address", None)
+
+
+def _attach_temporary_external_ip(
+    openstack_backend: OpenstackBackend,
+    openstack_api: Any,
+    federee: str,
+    server_info: Any,
+) -> Tuple[int, str, Optional[str], bool]:
+    """Attach a floating IP for the Ansible run.
+
+    :param openstack_backend: The OpenStack backend.
+    :param openstack_api: Authenticated OpenStack connection.
+    :param federee: Target federee.
+    :param server_info: Server object to attach the floating IP to.
+    :returns: Status code, message, floating IP address and whether this call
+        attached the address (so it must be removed afterwards).
+    """
+    status, message, floating_ip = openstack_backend.add_external_ip(
+        conn=openstack_api, server=server_info, federee=federee
+    )
+    address = _floating_ip_address(floating_ip)
+    if not status.success:
+        return 1, message, None, False
+    if not address:
+        return (
+            1,
+            "Temporary external IP was attached but its address could not be resolved.",
+            None,
+            False,
+        )
+    return 0, message, address, bool(status.changed)
+
+
+def _remove_temporary_external_ip(
+    openstack_backend: OpenstackBackend,
+    openstack_api: Any,
+    server_info: Any,
+    external_ip: str,
+) -> Tuple[bool, str]:
+    """Detach and release a temporary floating IP.
+
+    :param openstack_backend: The OpenStack backend.
+    :param openstack_api: Authenticated OpenStack connection.
+    :param server_info: Server object the floating IP is attached to.
+    :param external_ip: Floating IP address to remove.
+    :returns: Tuple of success flag and message.
+    """
+    status, message = openstack_backend.remove_external_ip(
+        conn=openstack_api, server=server_info, external_ip=external_ip
+    )
+    return bool(status.success), message
+
+
 @ewc_hub_command.command("deploy")  # type: ignore[misc]
 @openstack_optional_options(hub_item=True)
 @click.option(  # type: ignore[misc]
@@ -454,6 +512,17 @@ def _validate_item(ctx: Context, param: Parameter, value: str) -> str:
     default=False,
     help="Force item recreation operation.",
 )
+@click.option(  # type: ignore[misc]
+    "--temporary-external-ip",
+    envvar="EWC_CLI_TEMPORARY_EXTERNAL_IP",
+    is_flag=True,
+    default=False,
+    help=(
+        "Attach a floating IP only while Ansible runs and remove it afterwards. "
+        "Useful when your machine cannot reach the VM's private IP and the VM "
+        "does not need a permanent external IP. Cannot be combined with --external-ip."
+    ),
+)
 @click.argument(  # type: ignore[misc]
     "item",
     type=str,
@@ -472,6 +541,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
     image_name: Optional[str] = None,
     flavour_name: Optional[str] = None,
     external_ip: Optional[bool] = None,
+    temporary_external_ip: bool = False,
     networks: Optional[Tuple[str, str]] = None,
     security_groups: Optional[Tuple[str, str]] = None,
     root_volume: int = ewc_hub_config.ROOT_VOLUME_DEFAULT_SIZE,
@@ -483,6 +553,11 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
 
     where <item> is taken from ewc hub list command (under Item column)
     """
+    if temporary_external_ip and external_ip:
+        raise click.UsageError(
+            "--temporary-external-ip cannot be combined with --external-ip."
+        )
+
     if dry_run:
         _LOGGER.info("Dry run enabled...")
 
@@ -801,12 +876,19 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
         # the user always wins over the catalog (ewccli.externalIP); when the user
         # did not pass the flag (None), fall back to the catalog value.
         catalog_external_ip = item_info_ewccli.get(HubItemCLIKeys.EXTERNAL_IP.value)
-        effective_external_ip = (
-            external_ip if external_ip is not None else bool(catalog_external_ip)
-        )
+        if temporary_external_ip:
+            effective_external_ip = False
+        else:
+            effective_external_ip = (
+                external_ip if external_ip is not None else bool(catalog_external_ip)
+            )
 
         # Warn when the user overrides the catalogue default for external IP
-        if external_ip is not None and external_ip != bool(catalog_external_ip):
+        if (
+            external_ip is not None
+            and not temporary_external_ip
+            and external_ip != bool(catalog_external_ip)
+        ):
             if catalog_external_ip is None:
                 catalog_ip_desc = "no default (external IP not requested)"
             elif catalog_external_ip:
@@ -825,6 +907,25 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
                 )
             )
 
+        if temporary_external_ip:
+            temporary_ip_message = (
+                "A temporary external IP will be attached only while the Ansible"
+                " playbook runs and removed afterwards."
+            )
+            if catalog_external_ip:
+                temporary_ip_message += (
+                    f"\nThe {item} item recommends a permanent external IP;"
+                    " --temporary-external-ip takes precedence and the address will"
+                    " be released after deployment."
+                )
+            console.print(
+                Panel(
+                    temporary_ip_message,
+                    title="Temporary External IP",
+                    style="blue",
+                )
+            )
+
         server_inputs = CreateServerInputs.safe_create(
             server_name=server_name,
             is_gpu=is_gpu,
@@ -834,6 +935,7 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             flavour_name=flavour_name
             or item_info_values.get(HubItemCLIKeys.OS_FLAVOR_NAME.value),
             external_ip=effective_external_ip,
+            temporary_external_ip=temporary_external_ip,
             networks=networks,
             security_groups=effective_security_groups,
             root_volume=root_volume,
@@ -910,25 +1012,105 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             # Exit with a non-zero status
             sys.exit(1)
 
-        ansible_status_code, ansible_message = run_ansible_playbook_item(
-            item=item,
-            item_inputs=item_inputs,
-            server_name=server_name,
-            username=username,
-            main_file_path=main_file_path,
-            requirements_file_path=requirements_file_path,
-            working_directory_path=working_directory_path,
-            ip_machine=(
-                external_ip_machine if external_ip_machine else internal_ip_machine
-            ),
-            ssh_private_key_path=str(ssh_private_key_path),
-            dry_run=dry_run,
+        ansible_ip_machine = (
+            external_ip_machine if external_ip_machine else internal_ip_machine
         )
+        temporary_external_ip_address: Optional[str] = None
+        temporary_external_ip_owned = False
+        temporary_external_ip_server_info: Any = None
+        temporary_cleanup_error: Optional[str] = None
+
+        if temporary_external_ip and not external_ip_machine:
+            temporary_external_ip_server_info = outputs.get("server_info")
+            if temporary_external_ip_server_info is None:
+                temporary_external_ip_server_info = openstack_api.get_server(
+                    name_or_id=server_name
+                )
+
+            (
+                temp_status_code,
+                temp_message,
+                temporary_external_ip_address,
+                temporary_external_ip_owned,
+            ) = _attach_temporary_external_ip(
+                openstack_backend=openstack_backend,
+                openstack_api=openstack_api,
+                federee=federee,
+                server_info=temporary_external_ip_server_info,
+            )
+            if temp_status_code != 0:
+                raise ClickException(temp_message)
+            _LOGGER.info(temp_message)
+            if not temporary_external_ip_address:
+                raise ClickException(
+                    "Temporary external IP was attached but its address could not be resolved."
+                )
+            ansible_ip_machine = temporary_external_ip_address
+            console.print(
+                Panel(
+                    f"Temporary external IP {temporary_external_ip_address} attached to"
+                    f" {server_name} for the Ansible run. It will be removed afterwards.",
+                    title="Temporary External IP",
+                    style="blue",
+                )
+            )
+
+        try:
+            ansible_status_code, ansible_message = run_ansible_playbook_item(
+                item=item,
+                item_inputs=item_inputs,
+                server_name=server_name,
+                username=username,
+                main_file_path=main_file_path,
+                requirements_file_path=requirements_file_path,
+                working_directory_path=working_directory_path,
+                ip_machine=ansible_ip_machine,
+                ssh_private_key_path=str(ssh_private_key_path),
+                dry_run=dry_run,
+            )
+        finally:
+            if temporary_external_ip_address and temporary_external_ip_owned:
+                try:
+                    cleanup_ok, cleanup_message = _remove_temporary_external_ip(
+                        openstack_backend=openstack_backend,
+                        openstack_api=openstack_api,
+                        server_info=temporary_external_ip_server_info,
+                        external_ip=temporary_external_ip_address,
+                    )
+                except Exception as cleanup_exc:
+                    cleanup_ok, cleanup_message = False, str(cleanup_exc)
+
+                if cleanup_ok:
+                    _LOGGER.info(cleanup_message)
+                    console.print(
+                        Panel(
+                            f"Temporary external IP {temporary_external_ip_address} was"
+                            f" removed from {server_name}.",
+                            title="Temporary External IP",
+                            style="blue",
+                        )
+                    )
+                    if external_ip_machine == temporary_external_ip_address:
+                        external_ip_machine = None
+                else:
+                    temporary_cleanup_error = cleanup_message
+                    _LOGGER.error(cleanup_message)
 
         if os_status_code != 0:
             raise ClickException(os_message)
         elif ansible_status_code != 0:
+            if temporary_cleanup_error:
+                ansible_message = (
+                    f"{ansible_message}\nFailed to remove temporary external IP "
+                    f"{temporary_external_ip_address}: {temporary_cleanup_error}"
+                )
             raise ClickException(ansible_message)
+        elif temporary_cleanup_error:
+            raise ClickException(
+                "Ansible run finished, but temporary external IP "
+                f"{temporary_external_ip_address} could not be removed: "
+                f"{temporary_cleanup_error}"
+            )
         else:
             show_item_table(hub_item=item_info)
 
@@ -937,7 +1119,11 @@ def deploy_cmd(  # noqa: CFQ002, CFQ001, CCR001, C901
             message += f"[bold]Item:[/bold] {item}-{version} has been successfully deployed.\n\n"
 
             if not effective_external_ip:
-                if not external_ip_machine:
+                if temporary_external_ip and temporary_external_ip_owned:
+                    initial_message_ip = (
+                        "[bold yellow]Temporary external IP removed[/bold yellow]\n"
+                    )
+                elif not external_ip_machine:
                     initial_message_ip = (
                         "[bold yellow]⚠️ No external IP requested[/bold yellow]\n"
                     )

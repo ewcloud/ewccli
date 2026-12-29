@@ -274,6 +274,7 @@ useful in CI jobs and scripts.
 | `--image-name`, `-ig` | `EWC_CLI_OPENSTACK_IMAGE_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osImageName`, or selects the OpenStack image for plain VMs. |
 | `--flavour-name`, `-fr` | `EWC_CLI_OPENSTACK_FLAVOUR_NAME` | `hub deploy`, `infra create` | Overrides the catalog `values.osFlavorName` (or the federee/region default). |
 | `--external-ip` / `--no-external-ip` | `EWC_CLI_EXTERNAL_IP` | `hub deploy`, `infra create` | Enables or explicitly disables a public floating IP. Overrides `ewccli.externalIP` from the catalog (see [issue 220](#external-ip-override-fix-issue-220)). |
+| `--temporary-external-ip` | `EWC_CLI_TEMPORARY_EXTERNAL_IP` | `hub deploy` | Attaches a floating IP only while the Ansible playbook runs and releases it afterwards. Useful when your machine cannot reach the VM's private IP and the VM should stay private. Cannot be combined with `--external-ip`. |
 | `--networks`, `-n` | `EWC_CLI_OPENSTACK_NETWORKS` | `hub deploy`, `infra create` | Selects OpenStack networks. |
 | `--security-groups`, `-sg` | `EWC_CLI_OPENSTACK_SECURITY_GROUPS` | `hub deploy`, `infra create` | Overrides the catalog `values.osSecurityGroups`. |
 | `--keypair-name`, `-kp` | `EWC_CLI_OPENSTACK_KEYPAIR_NAME` | `hub deploy`, `infra create` | Selects the OpenStack keypair (default: `<user>-ewccli-keypair`). |
@@ -304,6 +305,9 @@ What this means in practice:
 - Either `--external-ip` or `--no-external-ip` always overrides
   `ewccli.externalIP` in the catalog. If you pass neither, the catalog value
   is used; if the catalog does not define the key, no public IP is requested.
+- `--temporary-external-ip` also takes precedence over `ewccli.externalIP`: the
+  address is attached only while Ansible runs and released afterwards. It
+  cannot be combined with `--external-ip`.
 - `--flavour-name`, `--image-name` and `--security-groups` override the
   corresponding `values.osFlavorName`, `values.osImageName` and
   `values.osSecurityGroups` catalog values. A warning panel is shown when
@@ -339,6 +343,9 @@ ewc hub deploy my-item --no-external-ip
 
 # The same setting via environment variable (an explicit CLI flag still wins)
 EWC_CLI_EXTERNAL_IP=true ewc hub deploy ecmwf-data-flavour --server-name TOTO
+
+# Attach a floating IP only for the Ansible run, then release it
+ewc hub deploy my-item --temporary-external-ip
 ```
 
 Override image, flavour, network and disk settings:

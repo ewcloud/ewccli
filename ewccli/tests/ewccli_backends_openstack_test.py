@@ -329,6 +329,62 @@ def test_add_external_ip_fails_when_not_associated(backend, fake_conn):
     assert "not associated" in message
 
 
+def test_remove_external_ip_releases_only_requested_address(backend, fake_conn):
+    private_port = make_port("port-private", "private-id")
+    other_port = make_port("port-other", "other-id")
+    matching = make_fip("fip-1", "198.51.100.10", "ext-id", port_id="port-private")
+    other = make_fip("fip-2", "198.51.100.11", "ext-id", port_id="port-other")
+
+    fake_conn.network = MagicMock()
+    fake_conn.network.ports.return_value = iter([private_port, other_port])
+    fake_conn.network.ips.side_effect = [[other], [matching]]
+
+    server = make_server()
+
+    status, message = backend.remove_external_ip(
+        conn=fake_conn, server=server, external_ip="198.51.100.10"
+    )
+
+    assert status.success is True
+    assert "198.51.100.10" in message
+    fake_conn.network.update_ip.assert_called_once_with(matching, port_id=None)
+    fake_conn.network.delete_ip.assert_called_once_with(matching, ignore_missing=True)
+
+
+def test_remove_external_ip_fails_when_address_is_not_attached(backend, fake_conn):
+    private_port = make_port("port-private", "private-id")
+    other = make_fip("fip-2", "198.51.100.11", "ext-id", port_id="port-private")
+
+    fake_conn.network = MagicMock()
+    fake_conn.network.ports.return_value = iter([private_port])
+    fake_conn.network.ips.return_value = iter([other])
+
+    status, message = backend.remove_external_ip(
+        conn=fake_conn,
+        server=make_server(),
+        external_ip="198.51.100.10",
+    )
+
+    assert status.success is False
+    assert "not associated" in message
+    fake_conn.network.update_ip.assert_not_called()
+    fake_conn.network.delete_ip.assert_not_called()
+
+
+def test_remove_external_ip_fails_without_ports(backend, fake_conn):
+    fake_conn.network = MagicMock()
+    fake_conn.network.ports.return_value = iter([])
+
+    status, message = backend.remove_external_ip(
+        conn=fake_conn,
+        server=make_server(),
+        external_ip="198.51.100.10",
+    )
+
+    assert status.success is False
+    assert "No port found" in message
+
+
 #############################################################
 #############################################################
 

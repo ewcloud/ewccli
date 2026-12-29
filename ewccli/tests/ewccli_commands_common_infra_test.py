@@ -1295,6 +1295,76 @@ def test_create_server_command_insufficient_quota_exits(conn):
     mock_deploy.assert_not_called()
     mock_post.assert_not_called()
 
+def test_create_server_command_counts_temporary_external_ip_in_quota(conn):
+    """A temporary external IP consumes a floating IP from the quota too."""
+    backend = MagicMock()
+    server_inputs = {
+        "server_name": "vm1",
+        "root_volume": 30,
+        "keypair_name": "mykey",
+        "external_ip": False,
+        "temporary_external_ip": True,
+        "networks": ("private",),
+        "security_groups": ("ssh",),
+        "extra_volume": (),
+    }
+    pre_deploy_outputs = {
+        "normalized_image_name": "Ubuntu-22.04",
+        "resolved_flavour_name": "4cpu-4gbmem",
+        "networks": ("private",),
+        "security_groups": ("ssh",),
+    }
+    quotas = {
+        "cpu": {"limit": 4, "used": 4, "available": 0, "unlimited": False},
+        "ram": {"limit": 8192, "used": 8192, "available": 0, "unlimited": False},
+        "block": {"limit": 50, "used": 50, "available": 0, "unlimited": False},
+        "fip": {"limit": 1, "used": 0, "available": 1, "unlimited": False},
+    }
+
+    with (
+        patch(
+            "ewccli.commands.commons_infra.pre_deploy_server_setup",
+            return_value=(0, "ok", pre_deploy_outputs),
+        ),
+        patch(
+            "ewccli.commands.commons_infra.identify_server_reconfiguration",
+            return_value=(0, "ok", {}),
+        ),
+        patch(
+            "ewccli.commands.commons_infra.get_requested_resources",
+            return_value={
+                "flavour": "4cpu-4gbmem",
+                "cpu": 4,
+                "ram_gb": 4.0,
+                "block_gb": 30,
+                "floating_ip": 1,
+            },
+        ) as mock_requested,
+        patch(
+            "ewccli.commands.commons_infra.show_quota_table",
+            return_value=quotas,
+        ),
+        patch(
+            "ewccli.commands.commons_infra.check_requested_resources",
+            return_value=False,
+        ),
+        pytest.raises(SystemExit),
+    ):
+        from ewccli.commands.commons_infra import create_server_command
+
+        create_server_command(
+            backend,
+            conn,
+            "EUMETSAT",
+            "ECIS-R1",
+            server_inputs,
+            ssh_public_key_path="/tmp/id.pub",
+            ssh_private_key_path="/tmp/id",
+        )
+
+    assert mock_requested.call_args.kwargs["external_ip"] is True
+
+
 def check_conflicts(server, **kwargs):
     defaults = {
         "server_info": server,

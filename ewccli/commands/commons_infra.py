@@ -41,6 +41,7 @@ class CreateServerInputs(BaseModel):  # type: ignore[misc]
     keypair_name: str
 
     external_ip: bool = False
+    temporary_external_ip: bool = False
     is_gpu: bool = False
 
     image_name: Optional[str] = None
@@ -1789,7 +1790,10 @@ def create_server_command(  # noqa: CCR001, CFQ002, C901, CFQ004, CFQ001
         flavour_name=pre_deploy_server_outputs["resolved_flavour_name"],
         root_volume=server_inputs["root_volume"],
         extra_volume=server_inputs["extra_volume"],
-        external_ip=server_inputs["external_ip"],
+        external_ip=(
+            server_inputs["external_ip"]
+            or server_inputs.get("temporary_external_ip", False)
+        ),
         conn=openstack_api,
     )
     _LOGGER.info(
@@ -1900,6 +1904,7 @@ def create_server_command(  # noqa: CCR001, CFQ002, C901, CFQ004, CFQ001
         "normalized_image_name": normalized_image_name,
         "internal_ip_machine": internal_ip_machine,
         "external_ip_machine": external_ip_machine,
+        "server_info": server_info,
     }
 
     return os_status_code, os_message, outputs
