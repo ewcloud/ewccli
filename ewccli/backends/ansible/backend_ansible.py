@@ -20,6 +20,9 @@ import ansible_runner
 
 from ewccli.utils import run_command_from_host
 from ewccli.logger import get_logger
+from ewccli.secrets import SENSITIVE_INPUT_ENV_PREFIX
+from ewccli.secrets import mask_secrets
+from ewccli.secrets import secret_values_from_environ
 
 _LOGGER = get_logger(__name__)
 
@@ -49,13 +52,14 @@ class AnsibleBackend:
     def run_ansible_live(  # noqa: CCR001, CFQ002
         self,
         working_directory_path: str,
+        private_data_dir: str,
         cmdline: List[str],
         description: Optional[str] = None,
         host: Optional[str] = None,
         env: Optional[Dict[str, str]] = None,
         extra_vars: Optional[str] = None,
-        *,
-        private_data_dir: str,
+        secret_env_names: Optional[Dict[str, str]] = None,
+        *
     ) -> int:
         """
         Run an Ansible task (playbook or ad-hoc module) and stream output live.
@@ -71,6 +75,7 @@ class AnsibleBackend:
         - extra_vars: --extra-vars equivalent
         - private_data_dir: Runner's private_data_dir, owned by the caller
           (see ansible_private_data_dir). Runner files are written there only.
+        - secret_env_names: input name -> masked env var name, used for log masking
 
         Raises:
         - RuntimeError on failure.
@@ -81,11 +86,24 @@ class AnsibleBackend:
             host or "N/A",
         )
 
+        # Secrets injected through EWC_CLI_SECRET_* may still be echoed by an
+        # Ansible task. Mask them before anything reaches the CLI logs.
+        secret_values = secret_values_from_environ(secret_env_names)
+        # Backwards compatibility: callers that pass secrets through `env`
+        # explicitly are masked too (the CLI itself no longer does this).
+        secret_values.extend(
+            value
+            for key, value in (env or {}).items()
+            if key.startswith(SENSITIVE_INPUT_ENV_PREFIX)
+            and value
+            and value not in secret_values
+        )
+
         # --- typed event handler ---
         def _handle_event(event: Dict[str, Any]) -> None:
             stdout = event.get("stdout")
             if stdout:
-                _LOGGER.debug(stdout)
+                _LOGGER.debug(mask_secrets(stdout, secret_values))
 
             if event.get("event") in ("runner_on_failed", "runner_on_unreachable"):
                 msg = f"❌ Task '{description}' failed on host '{host}'"
@@ -113,16 +131,40 @@ class AnsibleBackend:
             command_args.extend(["--extra-vars", extra_vars])
 
         # Runner parses the args file with shlex.split; preserve each argument,
-        # including JSON containing apostrophes and paths containing spaces.
-        # Always write it: it is the command that is run.
-        with open(os.path.join(private_data_dir, "args"), "w") as f:
-            f.write(shlex.join(command_args))
+        # including JSON containing apostrophes and paths containing spaces
+        # (shlex.join keeps JSON / Jinja quoting intact — a secret lookup
+        # expression containing single quotes survives it unchanged).
+        command = shlex.join(command_args)
+
+        # Always rewrite the args file: ansible-runner uses it verbatim when
+        # present, so a stale file could contain an old (unsafe) command.
+        with open(args_path, "w") as f:
+            f.write(command)
 
         # json_mode=True if enabled print all logs.
-        thread, runner = ansible_runner.run_async(json_mode=False, **run_args)
+        runner: Any = None
+        try:
+            thread, runner = ansible_runner.run_async(json_mode=False, **run_args)
 
-        # Wait for the background thread to finish
-        thread.join()
+            # Wait for the background thread to finish
+            thread.join()
+        finally:
+            # Remove the args file and the artifacts/env directories (which may
+            # contain secret environment files) even if the run raises.
+            if os.path.exists(args_path):
+                os.remove(args_path)
+
+            # artifacts keep all logs, remove it, but read it if you want to debug
+            for repo_name in ["env", "artifacts"]:
+                repo_path = os.path.join(working_directory_path, repo_name)
+                if os.path.exists(repo_path):
+                    _LOGGER.debug(f"Deleting folder: {repo_path}")
+                    shutil.rmtree(repo_path)
+                else:
+                    _LOGGER.debug(f"Folder does not exist: {repo_path}")
+
+        if runner is None:
+            raise RuntimeError("Ansible runner did not start")
 
         # mypy fix: runner.rc is Any → cast to int
         return int(runner.rc)

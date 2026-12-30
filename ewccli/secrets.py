@@ -1,0 +1,180 @@
+#!/usr/bin/env python
+#
+# Package Name: ewccli
+# License: GPL-3.0-or-later
+# Copyright (c) 2026 EUMETSAT, ECMWF for European Weather Cloud
+# See the LICENSE file for more details
+
+
+"""Safe handling of sensitive EWC Hub item inputs.
+
+Item inputs marked as ``sensitive`` (or ``secret`` / ``no_log``) in the catalog
+must never be supplied through ``--item-inputs`` / ``EWC_CLI_ITEM_INPUTS``:
+those values end up in shell history, process listings and CI logs because the
+CLI forwards them as JSON ``--extra-vars``.
+
+Instead, sensitive values are injected by a secret manager or a masked CI
+variable named ``EWC_CLI_SECRET_<INPUT_NAME>`` (upper-cased, dashes replaced by
+underscores).  Ansible receives only a ``lookup('env', ...)`` expression in its
+extra variables; the real value lives in the process environment and is masked
+in the logs emitted by the CLI.
+"""
+
+import json
+import os
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
+
+SENSITIVE_INPUT_ENV_PREFIX = "EWC_CLI_SECRET_"
+
+# Catalog schemas in the wild use both spellings; ``no_log`` is the Ansible
+# equivalent and is accepted as well.
+_SENSITIVE_FLAG_KEYS = ("sensitive", "secret", "no_log")
+
+_MASK = "********"
+
+
+class SensitiveInputError(ValueError):
+    """Raised when a sensitive input is passed through an unsafe channel."""
+
+
+def is_sensitive_item_input(item_input: Mapping[str, Any]) -> bool:
+    """Return True when a catalog input spec entry declares a secret."""
+    return any(bool(item_input.get(flag)) for flag in _SENSITIVE_FLAG_KEYS)
+
+
+def sensitive_input_env_name(input_name: str) -> str:
+    """Return the secret-manager/CI variable name for an item input."""
+    normalized = input_name.strip().upper().replace("-", "_")
+    return f"{SENSITIVE_INPUT_ENV_PREFIX}{normalized}"
+
+
+def _declared_sensitive_inputs(
+    item_info_input_spec: Optional[Iterable[Mapping[str, Any]]],
+) -> Iterable[Tuple[str, str]]:
+    """Yield ``(input name, secret env var name)`` for declared secrets."""
+    for entry in item_info_input_spec or []:
+        if not is_sensitive_item_input(entry):
+            continue
+
+        name = entry.get("name")
+        if name:
+            secret_name = str(name)
+            yield secret_name, sensitive_input_env_name(secret_name)
+
+
+def _reject_inline_secret(
+    name: str, env_name: str, item_inputs: Mapping[str, Any]
+) -> None:
+    """Reject a secret that was passed through an unsafe input channel."""
+    if name not in item_inputs:
+        return
+
+    raise SensitiveInputError(
+        f"Sensitive item input '{name}' must not be passed with "
+        "--item-inputs or EWC_CLI_ITEM_INPUTS: it can leak through "
+        "shell history, process listings or CI logs. Set the masked "
+        f"secret-manager/CI variable {env_name} instead."
+    )
+
+
+def resolve_sensitive_item_inputs(
+    item_inputs: Optional[Mapping[str, Any]],
+    item_info_input_spec: Optional[Iterable[Mapping[str, Any]]],
+    environ: Optional[Mapping[str, str]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """Resolve declared sensitive inputs from the environment.
+
+    Returns a copy of ``item_inputs`` with secret values added from
+    ``EWC_CLI_SECRET_<NAME>``, plus a mapping of every declared sensitive input
+    name to its environment variable name (including ones that are not set, so
+    the caller can report them as missing).
+
+    A sensitive value supplied on the command line or via
+    ``EWC_CLI_ITEM_INPUTS`` is rejected instead of being forwarded: it would
+    leak into shell history / CI logs.
+    """
+    environment = os.environ if environ is None else environ
+    resolved = dict(item_inputs or {})
+    declared: Dict[str, str] = {}
+
+    for name, env_name in _declared_sensitive_inputs(item_info_input_spec):
+        declared[name] = env_name
+        _reject_inline_secret(name, env_name, resolved)
+
+        value = environment.get(env_name)
+        if value is not None:
+            resolved[name] = value
+
+    return resolved, declared
+
+
+def infer_secret_env_names(
+    item_inputs: Optional[Mapping[str, Any]],
+    environ: Optional[Mapping[str, str]] = None,
+) -> Dict[str, str]:
+    """Infer secret inputs from the presence of their masked env variable.
+
+    This is a safety net for callers that invoke the Ansible backend directly
+    without passing the catalog-derived mapping.
+    """
+    environment = os.environ if environ is None else environ
+    return {
+        str(name): sensitive_input_env_name(str(name))
+        for name in (item_inputs or {})
+        if sensitive_input_env_name(str(name)) in environment
+    }
+
+
+def build_safe_extra_vars(
+    item_inputs: Optional[Mapping[str, Any]],
+    secret_env_names: Optional[Mapping[str, str]] = None,
+) -> str:
+    """Build the JSON ``--extra-vars`` payload without exposing secret values.
+
+    Sensitive variables are represented by an Ansible ``lookup('env', ...)``
+    expression.  Ansible resolves the expression at run time from the process
+    environment, so neither the CLI command line nor the ``args`` file contains
+    the secret itself.
+    """
+    if not item_inputs:
+        return ""
+
+    env_names = secret_env_names or {}
+    safe_inputs: Dict[str, Any] = {}
+    for name, value in item_inputs.items():
+        if name in env_names:
+            safe_inputs[name] = "{{ lookup('env', '" + env_names[name] + "') }}"
+        else:
+            safe_inputs[name] = value
+
+    return json.dumps(safe_inputs)
+
+
+def secret_values_from_environ(
+    secret_env_names: Optional[Mapping[str, str]] = None,
+    environ: Optional[Mapping[str, str]] = None,
+) -> list[str]:
+    """Return the secret values to mask in logs.
+
+    The values are read from the process environment, which ansible-runner
+    inherits, so there is no need to copy them into ``envvars`` (that would
+    write plaintext secrets into the private data directory).
+    """
+    environment = os.environ if environ is None else environ
+    values: list[str] = []
+    seen = set()
+    for env_name in (secret_env_names or {}).values():
+        value = environment.get(env_name)
+        if value and value not in seen:
+            seen.add(value)
+            values.append(value)
+    return values
+
+
+def mask_secrets(message: str, secret_values: Iterable[str]) -> str:
+    """Replace occurrences of secret values in a log message with a mask."""
+    masked = str(message)
+    for value in secret_values:
+        if value:
+            masked = masked.replace(value, _MASK)
+    return masked
