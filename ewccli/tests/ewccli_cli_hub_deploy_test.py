@@ -1127,3 +1127,143 @@ def test_hub_deploy_reads_str_item_inputs_literally(runner, tmp_path, monkeypatc
         "port": "8080",
         "wipe": "no",
     }
+
+
+# -----------------------------
+# Jumphost for the Ansible run
+# -----------------------------
+@pytest.fixture
+def hub_deploy_jumphost(runner, tmp_path, monkeypatch):
+    """Run hub deploy with a mocked cloud and capture the Ansible arguments."""
+    monkeypatch.delenv("EWC_CLI_JUMPHOST", raising=False)
+    source_dir = tmp_path / "item-source"
+    source_dir.mkdir()
+    (source_dir / "playbook.yml").write_text("---\n")
+    item = {
+        "version": "1.0.0",
+        "description": "Test item for jumphost deployment",
+        "sources": [str(source_dir)],
+        "annotations": {
+            "others": "EWCCLI-compatible",
+            "technology": "Ansible Playbook",
+        },
+        "values": {
+            "inputSpec": [],
+            "osImageName": "Ubuntu-22.04",
+            "pathToMainFile": "playbook.yml",
+        },
+        "ewccli": {},
+    }
+
+    with (
+        patch("ewccli.commands.hub.hub_command.load_hub_items") as mock_load,
+        patch("ewccli.commands.hub.hub_command.OpenstackBackend") as mock_backend,
+        patch("ewccli.commands.hub.hub_command.create_server_command") as mock_create,
+        patch(
+            "ewccli.commands.hub.hub_command.run_ansible_playbook_item"
+        ) as mock_ansible,
+    ):
+        mock_load.return_value = {"test-item": item}
+        mock_backend.return_value.connect.return_value = MagicMock()
+        mock_create.return_value = (
+            0,
+            "OK",
+            {
+                "internal_ip_machine": "10.0.0.5",
+                "external_ip_machine": "198.51.100.20",
+                "normalized_image_name": "Ubuntu-22.04",
+            },
+        )
+        mock_ansible.return_value = (0, "OK")
+
+        def run(args=(), env=None):
+            result = runner.invoke(
+                cli, ["hub", "deploy", "test-item", *args], env=env or {}
+            )
+            return result, mock_create, mock_ansible
+
+        yield run
+
+
+def test_hub_deploy_help_exposes_jumphost(runner):
+    result = runner.invoke(cli, ["hub", "deploy", "--help"])
+
+    assert result.exit_code == 0
+    assert "--jumphost" in result.output
+    assert "--jumphost-ip" not in result.output
+
+
+def test_hub_deploy_passes_jumphost_to_ansible(hub_deploy_jumphost):
+    result, create, ansible = hub_deploy_jumphost(
+        args=("--jumphost", "203.0.113.10")
+    )
+
+    assert result.exit_code == 0, result.output
+    create.assert_called_once()
+    kwargs = ansible.call_args.kwargs
+    assert kwargs["jumphost"] == "203.0.113.10"
+    assert kwargs["ip_machine"] == "10.0.0.5"
+
+
+def test_hub_deploy_accepts_jumphost_hostname(hub_deploy_jumphost):
+    result, _create, ansible = hub_deploy_jumphost(
+        args=("--jumphost", "jumphost.example.org")
+    )
+
+    assert result.exit_code == 0, result.output
+    kwargs = ansible.call_args.kwargs
+    assert kwargs["jumphost"] == "jumphost.example.org"
+    assert kwargs["ip_machine"] == "10.0.0.5"
+
+
+def test_hub_deploy_jumphost_from_env(hub_deploy_jumphost):
+    result, _create, ansible = hub_deploy_jumphost(
+        env={"EWC_CLI_JUMPHOST": "2001:db8::10"}
+    )
+
+    assert result.exit_code == 0, result.output
+    assert ansible.call_args.kwargs["jumphost"] == "2001:db8::10"
+
+
+def test_hub_deploy_without_jumphost_keeps_external_ip(hub_deploy_jumphost):
+    result, _create, ansible = hub_deploy_jumphost()
+
+    assert result.exit_code == 0, result.output
+    kwargs = ansible.call_args.kwargs
+    assert kwargs["jumphost"] is None
+    assert kwargs["ip_machine"] == "198.51.100.20"
+    output = " ".join(result.output.split())
+    assert "ubuntu@198.51.100.20" in output
+    assert "203.0.113.10" not in output
+    assert "IPA domain" not in output
+    assert "you can use the hostname directly" not in output
+
+
+def test_hub_deploy_with_jumphost_prints_jumphost_login(hub_deploy_jumphost):
+    result, _create, _ansible = hub_deploy_jumphost(
+        args=("--jumphost", "203.0.113.10")
+    )
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "ubuntu@203.0.113.10" in output
+    assert "-W %h:%p" in output
+    assert "ubuntu@10.0.0.5" in output
+    assert "ubuntu@198.51.100.20" not in output
+    assert "through the jumphost" in output
+    assert "IPA domain" not in output
+    assert "you can use the hostname directly" not in output
+
+
+@pytest.mark.parametrize(
+    "value", ["not a host", "203.0.113.10; whoami", "-Jevil", "host/path"]
+)
+def test_hub_deploy_rejects_invalid_jumphost(hub_deploy_jumphost, value):
+    result, create, ansible = hub_deploy_jumphost(
+        args=("--jumphost", value), env={"COLUMNS": "500"}
+    )
+
+    assert result.exit_code != 0
+    assert "not a valid IP address or hostname" in result.output
+    create.assert_not_called()
+    ansible.assert_not_called()

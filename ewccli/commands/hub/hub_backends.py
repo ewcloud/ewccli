@@ -8,10 +8,14 @@
 
 """CLI EWC Hub: EWC Hub interaction items specific methods."""
 
+import ipaddress
 import os
+import re
+import shlex
 import shutil
 import socket
 import json
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -468,6 +472,175 @@ def wait_for_ssh_ready(
     return False
 
 
+_HOSTNAME_LABEL_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def normalize_ssh_host(host: str) -> str:
+    """Validate an IP address or hostname and return its canonical form.
+
+    :param host: IP address or DNS hostname of an SSH endpoint.
+    :returns: Canonical IP address, or hostname without a trailing dot.
+    :raises ValueError: If ``host`` is neither a valid IP address nor hostname.
+    """
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        hostname = host[:-1] if host.endswith(".") else host
+        labels = hostname.split(".")
+        if (
+            not hostname
+            or len(hostname) > 253
+            or any(not _HOSTNAME_LABEL_PATTERN.fullmatch(label) for label in labels)
+        ):
+            raise ValueError(
+                f"'{host}' is not a valid IP address or hostname."
+            ) from None
+        return hostname
+
+
+def _ssh_destination(username: str, ip_address: str) -> str:
+    """Build an SSH user@host destination, bracketing IPv6 addresses.
+
+    :param username: SSH user used for the connection.
+    :param ip_address: IP address of the destination host.
+    :returns: Destination string.
+    :raises ValueError: If ``ip_address`` is not a valid IP address.
+    """
+    address = ipaddress.ip_address(ip_address)
+    host = f"[{address}]" if address.version == 6 else str(address)
+    return f"{username}@{host}"
+
+
+def _proxy_jump_destination(username: str, jumphost: str) -> str:
+    """Build the SSH ProxyJump destination for a jumphost.
+
+    :param username: SSH user used on the jumphost.
+    :param jumphost: IP address or hostname of the jumphost.
+    :returns: Destination string, bracketing IPv6 addresses.
+    :raises ValueError: If ``jumphost`` is not a valid IP address or hostname.
+    """
+    normalized = normalize_ssh_host(jumphost)
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        host = normalized
+    else:
+        host = f"[{address}]" if address.version == 6 else str(address)
+    return f"{username}@{host}"
+
+
+def _proxy_command(username: str, jumphost: str, ssh_private_key_path: str) -> str:
+    """Build the SSH ProxyCommand that connects through a jumphost.
+
+    OpenSSH does not forward the private key passed on the command line to
+    the nested ssh process used by ProxyJump, so the key is passed explicitly.
+
+    :param username: SSH user used on the jumphost.
+    :param jumphost: IP address or hostname of the jumphost.
+    :param ssh_private_key_path: Path of the SSH private key.
+    :returns: ProxyCommand value reaching ``%h:%p`` through the jumphost.
+    :raises ValueError: If ``jumphost`` is not a valid IP address or hostname.
+    """
+    destination = _proxy_jump_destination(username, jumphost)
+    key = shlex.quote(ssh_private_key_path)
+    return (
+        f"ssh -i {key} -o BatchMode=yes"
+        " -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+        f" -W %h:%p {destination}"
+    )
+
+
+def ssh_command_via_jumphost(
+    target_ip: str,
+    jumphost: str,
+    username: str,
+    ssh_private_key_path: str,
+) -> str:
+    """Build an SSH login command reaching the VM through a jumphost.
+
+    :param target_ip: IP address of the target VM.
+    :param jumphost: IP address or hostname of the jumphost.
+    :param username: SSH user used on the target VM and the jumphost.
+    :param ssh_private_key_path: Path of the SSH private key.
+    :returns: Shell-quoted SSH command using a ProxyCommand.
+    :raises ValueError: If ``target_ip`` is not a valid IP address or
+        ``jumphost`` is not a valid IP address or hostname.
+    """
+    proxy_command = _proxy_command(username, jumphost, ssh_private_key_path)
+    destination = _ssh_destination(username, target_ip)
+    return shlex.join(
+        [
+            "ssh",
+            "-i",
+            ssh_private_key_path,
+            "-o",
+            f"ProxyCommand={proxy_command}",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            destination,
+        ]
+    )
+
+
+def _ssh_common_args(username: str, jumphost: str, ssh_private_key_path: str) -> str:
+    """Build Ansible's SSH common arguments to jump through a jumphost.
+
+    :param username: SSH user used on the jumphost.
+    :param jumphost: IP address or hostname of the jumphost.
+    :param ssh_private_key_path: Path of the SSH private key.
+    :returns: Value for Ansible's ``ssh_common_args`` option.
+    """
+    proxy_command = _proxy_command(username, jumphost, ssh_private_key_path)
+    return shlex.join(
+        [
+            "-o",
+            f"ProxyCommand={proxy_command}",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+        ]
+    )
+
+
+def _ansible_cmdline(
+    hosts_file_path: str,
+    username: str,
+    ssh_private_key_path: str,
+    main_file_path: str,
+    jumphost: Optional[str],
+) -> list[str]:
+    """Build the ansible-playbook command line for an item playbook.
+
+    :param hosts_file_path: Path of the generated Ansible inventory.
+    :param username: SSH user used on the deployed VM.
+    :param ssh_private_key_path: Path of the SSH private key.
+    :param main_file_path: Path of the item's main playbook.
+    :param jumphost: Optional jumphost IP or hostname to reach the VM through.
+    :returns: Command line arguments for ``ansible-playbook``.
+    """
+    cmdline = [
+        "ansible-playbook",
+        "-i",
+        hosts_file_path,
+        "-u",
+        username,
+        "--private-key",
+        ssh_private_key_path,
+    ]
+    if jumphost:
+        cmdline.extend(
+            [
+                "--ssh-common-args",
+                _ssh_common_args(username, jumphost, ssh_private_key_path),
+            ]
+        )
+    cmdline.append(main_file_path)
+    return cmdline
+
+
 def _run_ansible_attempts(  # noqa: CFQ002
     item: str,
     server_name: str,
@@ -479,12 +652,16 @@ def _run_ansible_attempts(  # noqa: CFQ002
     extra_vars: str,
     env: Dict[str, str],
     private_data_dir: str,
+    jumphost: Optional[str] = None,
 ) -> int:
     """Run the item playbook, retrying on failure."""
-    ansible_command = [
-        f"ansible-playbook -i {hosts_file_path} -u {username}"
-        f" --private-key {ssh_private_key_path} {main_file_path}"
-    ]
+    cmdline = _ansible_cmdline(
+        hosts_file_path=hosts_file_path,
+        username=username,
+        ssh_private_key_path=ssh_private_key_path,
+        main_file_path=main_file_path,
+        jumphost=jumphost,
+    )
 
     max_attempts = 5
     delay_seconds = 10  # wait between attempts
@@ -494,18 +671,9 @@ def _run_ansible_attempts(  # noqa: CFQ002
 
         return_code = ansible_backend.run_ansible_live(
             working_directory_path=f"{working_directory_path}",
-            description=ansible_command[0],
+            description=" ".join(cmdline),
             host=server_name,
-            cmdline=[
-                "ansible-playbook",
-                "-i",
-                hosts_file_path,
-                "-u",
-                username,
-                "--private-key",
-                ssh_private_key_path,
-                main_file_path,
-            ],
+            cmdline=cmdline,
             extra_vars=extra_vars,
             env=env,
             private_data_dir=private_data_dir,
@@ -526,6 +694,131 @@ def _run_ansible_attempts(  # noqa: CFQ002
             )
 
     return 1
+
+
+def wait_for_ssh_ready_via_jumphost(
+    ip_machine: str,
+    jumphost: str,
+    username: str,
+    ssh_private_key_path: str,
+    timeout_seconds: int = ewc_hub_config.SSH_READY_TIMEOUT_SECONDS,
+) -> bool:
+    """Wait until the target VM SSH port is reachable through a jumphost.
+
+    :param ip_machine: IP address of the target VM.
+    :param jumphost: IP address or hostname of the jumphost.
+    :param username: SSH user used on the target VM and the jumphost.
+    :param ssh_private_key_path: Path of the SSH private key.
+    :param timeout_seconds: How long to wait for the target SSH endpoint.
+    :returns: True when SSH through the jumphost succeeds, False on timeout.
+    """
+    if not ip_machine or not jumphost:
+        return False
+
+    port = ewc_hub_config.SSH_PORT
+    _LOGGER.info(
+        f"⏳ Waiting for SSH on {ip_machine}:{port} through jumphost {jumphost}"
+        f" (timeout: {timeout_seconds}s)..."
+    )
+
+    proxy_command = _proxy_command(username, jumphost, ssh_private_key_path)
+    command = [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ProxyCommand={proxy_command}",
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        "-o",
+        f"Port={port}",
+        "-i",
+        ssh_private_key_path,
+        "-l",
+        username,
+        ip_machine,
+        "true",
+    ]
+
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=10, check=False
+            )
+            if result.returncode == 0:
+                _LOGGER.info(
+                    f"✅ SSH on {ip_machine}:{port} through jumphost"
+                    f" {jumphost} is ready."
+                )
+                return True
+            _LOGGER.debug(
+                f"SSH probe through jumphost {jumphost} failed: {result.stderr.strip()}"
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            _LOGGER.debug(f"SSH probe through jumphost {jumphost} failed: {error}")
+        time.sleep(ewc_hub_config.SSH_READY_POLL_INTERVAL_SECONDS)
+
+    _LOGGER.error(
+        f"❌ SSH on {ip_machine}:{port} through jumphost {jumphost} did not"
+        f" accept connections within {timeout_seconds} seconds."
+    )
+    return False
+
+
+def _wait_for_ansible_ssh(
+    item: str,
+    ip_machine: str,
+    jumphost: Optional[str],
+    username: str,
+    ssh_private_key_path: str,
+) -> bool:
+    """Wait until the SSH endpoint used by Ansible accepts connections.
+
+    With a jumphost, both the jumphost and the target VM reached through it
+    must be ready, since the VM's internal address is not directly reachable
+    from the machine running ewccli.
+
+    :param item: Item name used in the error message.
+    :param ip_machine: IP address of the deployed VM.
+    :param jumphost: Optional IP address or hostname of the jumphost.
+    :param username: SSH user used on the target VM and the jumphost.
+    :param ssh_private_key_path: Path of the SSH private key.
+    :returns: True when the endpoint is reachable, False on timeout.
+    """
+    if jumphost:
+        ready = wait_for_ssh_ready(jumphost)
+        if not ready:
+            _LOGGER.error(
+                f"❌ Could not reach jumphost {jumphost}:"
+                f"{ewc_hub_config.SSH_PORT} within"
+                f" {ewc_hub_config.SSH_READY_TIMEOUT_SECONDS} seconds."
+                f" EWC CLI could not install {item} Ansible Playbook item."
+            )
+        elif not wait_for_ssh_ready_via_jumphost(
+            ip_machine, jumphost, username, ssh_private_key_path
+        ):
+            ready = False
+            _LOGGER.error(
+                f"❌ Could not reach target VM {ip_machine} through jumphost"
+                f" {jumphost} within"
+                f" {ewc_hub_config.SSH_READY_TIMEOUT_SECONDS} seconds."
+                f" EWC CLI could not install {item} Ansible Playbook item."
+            )
+        return ready
+
+    if not ip_machine or wait_for_ssh_ready(ip_machine):
+        return True
+
+    _LOGGER.error(
+        f"❌ Could not reach target VM {ip_machine}:"
+        f"{ewc_hub_config.SSH_PORT} within"
+        f" {ewc_hub_config.SSH_READY_TIMEOUT_SECONDS} seconds."
+        f" EWC CLI could not install {item} Ansible Playbook item."
+    )
+    return False
 
 
 def _write_inventory(private_data_dir: str, server_name: str, ip_machine: str) -> str:
@@ -556,6 +849,7 @@ def run_ansible_item(  # noqa: CFQ002
     working_directory_path: str,
     ssh_private_key_path: str,
     dry_run: bool = False,
+    jumphost: Optional[str] = None,
 ) -> int:
     """Run item based on Ansible Playbook."""
     if dry_run:
@@ -584,6 +878,10 @@ def run_ansible_item(  # noqa: CFQ002
         "ANSIBLE_PYTHON_INTERPRETER": "/usr/bin/python3",
         # "ANSIBLE_SSH_ARGS": "-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no",
     }
+    if jumphost:
+        env["ANSIBLE_SSH_COMMON_ARGS"] = _ssh_common_args(
+            username, jumphost, ssh_private_key_path
+        )
 
     _LOGGER.info(f"Deploying Ansible Playbook item {item}...")
     _LOGGER.info("⏳ This could take a few minutes, grab a beverage meanwhile...")
@@ -597,12 +895,9 @@ def run_ansible_item(  # noqa: CFQ002
     # traffic. Wait for it silently instead of letting Ansible fail loudly on
     # the first attempts. An error is raised only when the business-defined
     # SSH connection timeout is reached.
-    if ip_machine and not wait_for_ssh_ready(ip_machine):
-        _LOGGER.error(
-            f"❌ Could not reach {ip_machine}:{ewc_hub_config.SSH_PORT} within"
-            f" {ewc_hub_config.SSH_READY_TIMEOUT_SECONDS} seconds."
-            f" EWC CLI could not install {item} Ansible Playbook item."
-        )
+    if not _wait_for_ansible_ssh(
+        item, ip_machine, jumphost, username, ssh_private_key_path
+    ):
         return 1
 
     # Runner files and the inventory live in a private directory owned by
@@ -624,6 +919,7 @@ def run_ansible_item(  # noqa: CFQ002
             extra_vars=extra_vars,
             env=env,
             private_data_dir=private_data_dir,
+            jumphost=jumphost,
         )
 
 
@@ -638,6 +934,7 @@ def run_ansible_playbook_item(  # noqa: CFQ002
     ssh_private_key_path: str,
     item_inputs: Optional[Dict[str, str]],
     dry_run: bool = False,
+    jumphost: Optional[str] = None,
 ) -> Tuple[int, str]:
     """Deploy Ansible item."""
     ansible_return_code = run_ansible_item(
@@ -651,6 +948,7 @@ def run_ansible_playbook_item(  # noqa: CFQ002
         working_directory_path=working_directory_path,
         ssh_private_key_path=ssh_private_key_path,
         dry_run=dry_run,
+        jumphost=jumphost,
     )
 
     if ansible_return_code != 0:

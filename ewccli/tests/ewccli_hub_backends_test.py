@@ -614,3 +614,162 @@ def test_dry_run_valid_values_skip_network(tmp_path, monkeypatch):
     assert rc == 0
     assert "Dry run" in msg
     assert not (tmp_path / "out").exists()
+
+
+def _run_ansible_with_jumphost(tmp_path, monkeypatch, jumphost):
+    """Run the Ansible item backend with a stubbed Runner."""
+    from unittest.mock import MagicMock
+
+    from ewccli.configuration import config as ewc_hub_config
+
+    outputs = tmp_path / "outputs"
+    monkeypatch.setattr(ewc_hub_config, "EWC_CLI_DEFAULT_PATH_OUTPUTS", outputs)
+    work = tmp_path / "work" / "item"
+    work.mkdir(parents=True)
+    probed = []
+    probed_via_jumphost = []
+    inventories = []
+    monkeypatch.setattr(
+        hub_backends,
+        "wait_for_ssh_ready",
+        lambda ip, *_, **__: probed.append(ip) or True,
+    )
+    monkeypatch.setattr(
+        hub_backends,
+        "wait_for_ssh_ready_via_jumphost",
+        lambda *args, **__: probed_via_jumphost.append(args) or True,
+    )
+    monkeypatch.setattr(
+        hub_backends.ansible_backend, "install_ansible_roles", lambda **__: (0, "")
+    )
+    run_live = MagicMock(side_effect=lambda **kw: inventories.append(
+        Path(kw["cmdline"][2]).read_text()
+    ) or 0)
+    monkeypatch.setattr(hub_backends.ansible_backend, "run_ansible_live", run_live)
+
+    return_code = hub_backends.run_ansible_item(
+        item="item",
+        item_inputs=None,
+        server_name="server",
+        ip_machine="10.0.0.5",
+        username="cloud-user",
+        main_file_path=str(work / "main.yml"),
+        requirements_file_path=str(work / "requirements.yml"),
+        working_directory_path=str(work),
+        ssh_private_key_path=str(tmp_path / "key"),
+        jumphost=jumphost,
+    )
+    return (
+        return_code,
+        run_live,
+        probed,
+        probed_via_jumphost,
+        inventories,
+        str(tmp_path / "key"),
+    )
+
+
+def test_run_ansible_jumps_through_jumphost(tmp_path, monkeypatch):
+    """Ansible reaches the VM through a ProxyCommand that uses the private key."""
+    (
+        return_code,
+        run_live,
+        probed,
+        probed_via_jumphost,
+        inventories,
+        key_path,
+    ) = _run_ansible_with_jumphost(tmp_path, monkeypatch, "203.0.113.10")
+
+    assert return_code == 0
+    assert probed == ["203.0.113.10"]
+    assert probed_via_jumphost == [
+        ("10.0.0.5", "203.0.113.10", "cloud-user", key_path)
+    ]
+    kwargs = run_live.call_args.kwargs
+    assert "--ssh-common-args" in kwargs["cmdline"]
+    common_args = kwargs["cmdline"][kwargs["cmdline"].index("--ssh-common-args") + 1]
+    assert "ProxyJump" not in common_args
+    assert (
+        f"ProxyCommand=ssh -i {key_path}"
+        " -o BatchMode=yes -o StrictHostKeyChecking=no"
+        " -o UserKnownHostsFile=/dev/null -W %h:%p cloud-user@203.0.113.10"
+        in common_args
+    )
+    assert kwargs["env"]["ANSIBLE_SSH_COMMON_ARGS"] == common_args
+    assert inventories == ["[server]\n10.0.0.5\n\n"]
+
+
+def test_run_ansible_without_jumphost_has_no_proxy_jump(tmp_path, monkeypatch):
+    (
+        return_code,
+        run_live,
+        probed,
+        probed_via_jumphost,
+        _inventories,
+        _key_path,
+    ) = _run_ansible_with_jumphost(tmp_path, monkeypatch, None)
+
+    assert return_code == 0
+    assert probed == ["10.0.0.5"]
+    assert probed_via_jumphost == []
+    kwargs = run_live.call_args.kwargs
+    assert "--ssh-common-args" not in kwargs["cmdline"]
+    assert "ANSIBLE_SSH_COMMON_ARGS" not in kwargs["env"]
+
+
+def test_proxy_jump_destination_brackets_ipv6():
+    assert (
+        hub_backends._proxy_jump_destination("cloud-user", "2001:db8::10")
+        == "cloud-user@[2001:db8::10]"
+    )
+
+
+def test_proxy_jump_destination_accepts_hostname():
+    assert (
+        hub_backends._proxy_jump_destination("cloud-user", "jumphost.example.org")
+        == "cloud-user@jumphost.example.org"
+    )
+    assert (
+        hub_backends._proxy_jump_destination("cloud-user", "jumphost.example.org.")
+        == "cloud-user@jumphost.example.org"
+    )
+
+
+def test_ssh_command_via_jumphost_targets_internal_ip():
+    command = hub_backends.ssh_command_via_jumphost(
+        target_ip="10.0.0.5",
+        jumphost="203.0.113.10",
+        username="cloud-user",
+        ssh_private_key_path="/tmp/key",
+    )
+
+    assert "ProxyCommand=" in command
+    assert "cloud-user@203.0.113.10" in command
+    assert command.endswith(" cloud-user@10.0.0.5")
+
+
+@pytest.mark.parametrize(
+    "jumphost",
+    ["not a host", "1.2.3.4; rm -rf /", "-Jevil", "host/path", "bad_host"],
+)
+def test_proxy_jump_rejects_invalid_jumphost(tmp_path, monkeypatch, jumphost):
+    from ewccli.commands.hub import hub_backends as hb
+
+    monkeypatch.setattr(
+        hb.ansible_backend, "install_ansible_roles", lambda **__: (0, "")
+    )
+    monkeypatch.setattr(hb, "wait_for_ssh_ready", lambda *_, **__: True)
+    monkeypatch.setattr(hb.ansible_backend, "run_ansible_live", lambda **__: 0)
+    with pytest.raises(ValueError):
+        hb.run_ansible_item(
+            item="item",
+            item_inputs=None,
+            server_name="server",
+            ip_machine="10.0.0.5",
+            username="cloud-user",
+            main_file_path=str(tmp_path / "main.yml"),
+            requirements_file_path=str(tmp_path / "requirements.yml"),
+            working_directory_path=str(tmp_path),
+            ssh_private_key_path=str(tmp_path / "key"),
+            jumphost=jumphost,
+        )

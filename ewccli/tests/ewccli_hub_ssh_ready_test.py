@@ -73,6 +73,83 @@ def test_wait_for_ssh_ready_without_ip_returns_false():
     assert hub_backends.wait_for_ssh_ready("") is False
 
 
+def test_wait_for_ssh_ready_via_jumphost_uses_private_key(monkeypatch, no_sleep):
+    """The jump SSH connection receives the same private key as Ansible."""
+    run = MagicMock(return_value=MagicMock(returncode=0, stderr=""))
+    monkeypatch.setattr(hub_backends.subprocess, "run", run)
+
+    assert (
+        hub_backends.wait_for_ssh_ready_via_jumphost(
+            "10.0.0.5", "203.0.113.10", "cloud-user", "/tmp/key"
+        )
+        is True
+    )
+    run.assert_called_once()
+    command = run.call_args.args[0]
+    assert command[-2:] == ["10.0.0.5", "true"]
+    assert command[command.index("-i") + 1] == "/tmp/key"
+    proxy_command = next(
+        item for item in command if item.startswith("ProxyCommand=")
+    )
+    assert "ssh -i /tmp/key" in proxy_command
+    assert "-W %h:%p cloud-user@203.0.113.10" in proxy_command
+
+
+def test_wait_for_ssh_ready_via_jumphost_retries_until_ready(
+    monkeypatch, no_sleep
+):
+    """A target VM still booting is retried until SSH through it succeeds."""
+    results = [
+        MagicMock(returncode=255, stderr="Connection refused"),
+        MagicMock(returncode=0, stderr=""),
+    ]
+    run = MagicMock(side_effect=results)
+    monkeypatch.setattr(hub_backends.subprocess, "run", run)
+    monkeypatch.setattr(hub_backends.time, "monotonic", FakeClock())
+
+    assert (
+        hub_backends.wait_for_ssh_ready_via_jumphost(
+            "10.0.0.5", "203.0.113.10", "cloud-user", "/tmp/key"
+        )
+        is True
+    )
+    assert run.call_count == 2
+
+
+def test_wait_for_ssh_ready_via_jumphost_times_out(monkeypatch, no_sleep):
+    """A zero timeout fails immediately without probing."""
+    run = MagicMock()
+    monkeypatch.setattr(hub_backends.subprocess, "run", run)
+
+    assert (
+        hub_backends.wait_for_ssh_ready_via_jumphost(
+            "10.0.0.5",
+            "203.0.113.10",
+            "cloud-user",
+            "/tmp/key",
+            timeout_seconds=0,
+        )
+        is False
+    )
+    run.assert_not_called()
+
+
+def test_wait_for_ssh_ready_via_jumphost_without_addresses_returns_false():
+    """Missing target or jumphost addresses leave nothing to probe."""
+    assert (
+        hub_backends.wait_for_ssh_ready_via_jumphost(
+            "", "203.0.113.10", "cloud-user", "/tmp/key"
+        )
+        is False
+    )
+    assert (
+        hub_backends.wait_for_ssh_ready_via_jumphost(
+            "10.0.0.5", "", "cloud-user", "/tmp/key"
+        )
+        is False
+    )
+
+
 def _run_ansible_item(
     monkeypatch, tmp_path, ssh_ready: bool
 ) -> tuple[int, MagicMock]:
