@@ -216,7 +216,10 @@ IMPORTANT:
   command-line flags win over environment variables, which win over catalog
   values. See [Override precedence](#override-precedence).
 
-All your profiles are saved under `~/.ewccli/profiles`
+All your profiles are saved under `~/.ewccli/profiles`. The file is written
+atomically with `0600` permissions; if an existing profile file is readable or
+writable by other users, the CLI warns you and the next profile update restores
+`0600`. Profile names and other non-secret settings are never printed by `save`.
 
 You can manually add profiles in the same file and the ewccli can use them already.
 

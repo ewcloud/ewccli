@@ -10,10 +10,13 @@
 
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Mapping, Optional, Dict
 
-from configparser import ConfigParser, SectionProxy
+from configparser import ConfigParser
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import rich_click as click
@@ -52,9 +55,11 @@ class ProfileData(BaseModel):  # type: ignore[misc]
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_section(cls, name: str, section: SectionProxy) -> "ProfileData":
+    def from_section(
+        cls, name: str, section: Mapping[str, Optional[str]]
+    ) -> "ProfileData":
         """
-        Build a ProfileData instance from a ConfigParser section.
+        Build a ProfileData instance from a profile section.
         """
         try:
             return cls(
@@ -71,7 +76,14 @@ class ProfileData(BaseModel):  # type: ignore[misc]
                 ),
             )
         except ValidationError as exc:
-            raise click.ClickException(f"Invalid profile '{name}': {exc}") from exc
+            # Pydantic error strings may include the offending input value.
+            # Report only field locations and messages: a malformed profile
+            # must never echo a credential back to stdout or the logs.
+            details = "; ".join(
+                ".".join(str(part) for part in error["loc"]) + ": " + error["msg"]
+                for error in exc.errors()
+            )
+            raise click.ClickException(f"Invalid profile '{name}': {details}") from exc
 
     def to_section(self) -> Dict[str, str]:
         """
@@ -119,19 +131,53 @@ class ProfileStore:
     def _load_or_init(self) -> ConfigParser:
         """
         Load the profiles file if it exists, otherwise return an empty ConfigParser.
+
+        Existing files are checked on read so that credentials stored with
+        permissive permissions are reported to the user.
         """
         cfg = ConfigParser()
         if self.path.exists():
+            self._check_permissions()
             cfg.read(self.path)
         return cfg
 
+    def _check_permissions(self) -> None:
+        """Warn when the profiles file can be read or written by other users."""
+        if not self.path.exists():
+            return
+        if self.path.is_symlink():
+            _LOGGER.warning(
+                "Profile file %s is a symlink; check that its target is trusted "
+                "and restricted to your user.",
+                self.path,
+            )
+        mode = stat.S_IMODE(self.path.stat().st_mode)
+        if mode & (stat.S_IRWXG | stat.S_IRWXO):
+            _LOGGER.warning(
+                "Profile file %s has permissions %04o and may expose saved "
+                "credentials. Restrict it to your user (chmod 600); the next "
+                "profile update will rewrite it with 0600.",
+                self.path,
+                mode,
+            )
+
     def _save(self) -> None:
-        """
-        Persist the profiles file to disk.
-        """
+        """Atomically persist the profiles file with owner-only permissions."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "w") as f:
-            self.cfg.write(f)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.", suffix=".tmp", dir=str(self.path.parent)
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w") as handle:
+                self.cfg.write(handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     # ------------------------------------------------------------------
     # Public methods
@@ -181,8 +227,8 @@ class ProfileStore:
         if name not in self.cfg:
             self._error_missing_profile(name)
 
-        section = self.cfg[name]
-        return ProfileData.from_section(name, section)
+        self._check_permissions()
+        return ProfileData.from_section(name, self.cfg[name])
 
     def _error_missing_profile(self, name: str) -> None:
         click.secho(f"❌ Profile '{name}' not found.", fg="red", bold=True)
@@ -205,7 +251,6 @@ class ProfileStore:
         Save a validated profile. Fails if the profile already exists.
         """
         name = data.profile or f"{data.federee}-{data.region}-{data.tenant_name}"
-        print(name)
         if self.exists(name):
             click.secho(
                 f"❌ Profile '{name}' already exists in {self.path}",
